@@ -132,7 +132,7 @@ The task type ships as a built-in ontology module, beside the `sq:` vocabulary. 
 
 - A task has an optional `parentTask` relationship. Subtasks are child objects.
 - A method is an ordered list of steps. Each step is a subtask definition or an action. It carries an applicability condition written as a filter expression.
-- When the planner expands a task with a method, it creates the subtasks as suggested tasks. It falls back to flat search over actions when no method applies.
+- When the planner expands a task with a method, it proposes the subtasks as part of the suggestion. They become stored tasks only when the suggestion is accepted. The planner falls back to flat search over actions when no method applies.
 - Rollup rules compute a parent's progress and status from its children. The existing `RollupRule` covers this.
 
 #### Objectives
@@ -146,8 +146,7 @@ The task type has its own state machine. Each move is a normal transition, with 
 
 | State | Meaning |
 | --- | --- |
-| Suggested | The planner or an agent proposed it. It carries the plan and the explanation |
-| Accepted | A person or a policy accepted it |
+| Accepted | A person, an agent or a policy accepted a suggestion. The task is created in this state, with the plan and the explanation |
 | In progress | The assignee is working on it |
 | Blocked | It cannot continue. It carries the reason: a failing guard, a policy or a missing fact |
 | Done | The objective holds |
@@ -162,7 +161,11 @@ The task type has its own state machine. Each move is a normal transition, with 
 
 #### Suggestions
 
-The planner's output is a task in the suggested state, not a temporary tool response. People and agents can review, accept, assign and track it. Accepting a suggestion is a transition.
+Decision: suggestions are not stored. This is a two-way door. Storing them later only adds a write path, while removing stored suggestions would mean migrating data that other parts of the system rely on.
+
+- The planner returns a suggestion: the proposed task, its subtasks, the plan and the explanation. Nothing is written, so sequeless-knowledge stays read-only under its ADR 0001.
+- Accepting a suggestion creates the task, and its subtasks, through the store. That is the first write.
+- A suggestion log records each suggestion's id, goal, method, plan and whether it was accepted. It is operational telemetry, not domain data, so it goes to the logging and metrics path, not the store. It gives the self-improvement loop the acceptance rate of each method.
 
 #### Outcome history
 
@@ -178,7 +181,8 @@ A task and its transition history are the plan record. No separate plan store is
 | --- | --- | --- |
 | `list_my_tasks` | Read | Tasks assigned to the calling principal, with objectives and status |
 | `get_task` | Read | One task with its subtasks, plan, objective status and history |
-| `suggest_task` | Read, creates a suggestion | Runs the planner for a goal and stores the result as a suggested task |
+| `suggest_task` | Read | Runs the planner for a goal and returns the suggestion unsaved |
+| `accept_suggestion` | Write | Creates the task and its subtasks from a suggestion, and assigns it |
 | `claim_task` | Write | Assigns a task to the calling principal, if policy allows |
 | `update_task` | Write | Reports progress, or moves the task to blocked with a reason |
 | `hand_off_task` | Write | Reassigns a task to another principal, if policy allows |
@@ -189,8 +193,8 @@ A task and its transition history are the plan record. No separate plan store is
 | --- | --- | --- | --- |
 | P7. Action entities | sequeless-ontology | `sq:Action` individuals generated from the state machines, found by the schema tools | P3 for costs and effects |
 | P8. Task model | sequeless-ontology | The built-in task module: `sq:TaskDefinition`, `sq:Method`, `sq:Task`, its state machine, the rollup rules and the assignment policies | P3 for policies |
-| P9. Task expansion | The planner repo | Method expansion into suggested subtasks, and the fallback to flat search | P4, P8 |
-| P10. Task tools | sequeless-mcp | The six task tools, and the task id on `RunRecord` | P8, with fakes until it lands |
+| P9. Task expansion | The planner repo | Method expansion into proposed subtasks, the fallback to flat search, and the suggestion log | P4, P8 |
+| P10. Task tools | sequeless-mcp | The seven task tools, and the task id on `RunRecord` | P8, with fakes until it lands |
 
 Tracks P7, P8 and P10 can start right after P0, against fakes. Track P9 starts once P4 has a working flat search.
 
@@ -200,4 +204,3 @@ Tracks P7, P8 and P10 can start right after P0, against fakes. Track P9 starts o
 - Should hard policies be filter expressions, as proposed, or SHACL shapes?
 - How should webhook effects be declared when the receiving system is not modelled?
 - Should an accepted task ever start on its own, or always wait for its assignee?
-- Should `suggest_task` store a suggestion, which is a write, or return it until someone accepts it? Storing it keeps suggestions reviewable, but knowledge is read-only by its ADR 0001.
