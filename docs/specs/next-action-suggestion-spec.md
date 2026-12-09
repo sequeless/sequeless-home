@@ -5,7 +5,7 @@
 
 This spec adds goal-directed suggestions to Sequeless. Given a goal and a set of policies, the system suggests the next transitions to fire on stored objects, and explains each suggestion. A deterministic planner does the search on the CPU. The LLM only turns a goal stated in plain words into a formal goal.
 
-It builds on the MCP tool spec (`mcp-tool-spec.md`). The suggestion tools are MCP tools too.
+It builds on the MCP tool spec (`mcp-tool-spec.md`). It adds two tools to that spec, `suggest` and `accept_suggestion`, and reuses the rest.
 
 ## What exists today
 
@@ -74,34 +74,38 @@ The planner is a deterministic search that runs on the CPU.
 
 The first version plans over one object's state machine. A later version plans across related objects, using derivation rules and `CreateObjectAction` effects.
 
-When the goal cannot be reached, the planner says why. It names the blocking guard or policy, or the missing fact, using `list_unknowns` from the MCP spec.
+When the goal cannot be reached, the planner says why. It names the blocking guard or policy, or the missing facts that `check_entailment` returns.
 
 ## MCP tools
 
-All four tools are read-only. Firing a suggested transition uses the store, through `fire_transition` below.
+The planner adds two tools to the eleven in the MCP tool spec. Everything else an agent needs already exists there.
 
-| Tool | Inputs | Returns |
-| --- | --- | --- |
-| `list_available_actions` | Object id | Each transition with available or not, the reason, the trigger kind, and whether the agent may fire it |
-| `suggest_next_actions` | Object id or a filter, the goal, optional policy overrides, a limit | Ranked next transitions. Each comes with its cost, the plan it starts, and the reason |
-| `plan_to_goal` | Object id, the goal, a maximum depth | The full best plan, its steps, the waits for automatic transitions, and the total cost |
-| `explain_plan` | A plan | For each step: which precondition it meets, which effect moves toward the goal, and which policies it respects |
+| Need | Tool |
+| --- | --- |
+| See which transitions are available on an object | `get_object` returns them with reasons |
+| Get a suggestion toward a goal | `suggest` |
+| Turn a suggestion into tasks | `accept_suggestion` |
+| Fire a transition | `apply_change` with a `fire` operation |
+| Claim, hand off or update a task | `apply_change`, firing the task's own transitions |
+| List the caller's tasks | `find_objects` on `sq:Task` with `assignee = $me` |
 
-The MCP spec also gains one write tool, `fire_transition`, which calls `TransitionService.fire` with the expected version.
+### `suggest` (read-only)
 
-## Implementation tracks
+- **Inputs:** an object id or a filter expression for the objects in scope, a goal as a filter expression or a task definition, optional policy overrides, `depth` (default 5) and `limit` (default 3).
+- **Returns:** a suggestion id and up to `limit` ranked plans. Each plan has:
+    - its steps, each a transition on an object, with the waits for automatic transitions;
+    - the method used, when a task definition applied, and the proposed task with its subtasks;
+    - the total cost;
+    - the explanation of each step: the precondition it meets, the effect that moves toward the goal, and the policies it respects.
+- **When the goal cannot be reached:** the blocking guard or policy, or the missing facts.
 
-The tracks follow the contracts-first pattern of the MCP spec. Track P0 lands first. The others run in parallel against fakes.
+Nothing is stored. The suggestion is logged for the self-improvement loop.
 
-| Track | Repo | Delivers | Real dependency later |
-| --- | --- | --- | --- |
-| P0. Contracts | sequeless-ontology, sequeless-store | `Goal`, `Policy`, `Plan` and `PlanStep` types; the `TransitionAvailabilityPort` and `TransitionSimulationPort` interfaces; fakes and contract tests | None |
-| P1. Availability port | sequeless-store | A public port over `availableTransitions`, with trigger kind and fireability | None |
-| P2. Simulation port | sequeless-store, moved from sequeless-prototype | `TransitionDryRun` as a library port. It applies literal and expression effects to a copy of the object and recomputes derivations | None |
-| P3. Goal and policy model | sequeless-ontology | `sq:goal`, `sq:cost`, hard policy and `sq:effect` annotations, read through `BehaviourSource` | None |
-| P4. Planner | sequeless-knowledge or a new sequeless-planning repo | The search, plan ranking and blocking reasons | P1, P2, P3, using fakes until they land |
-| P5. MCP tools | sequeless-mcp | The four read tools and `fire_transition` | P4 |
-| P6. Evaluation | sequeless-mcp or sequeless-home | Planning scenarios with known best plans, from the existing state machines | Runs against P4 |
+### `accept_suggestion` (write)
+
+- **Inputs:** a suggestion id, the chosen plan, and an optional assignee (default: the caller).
+- **Behaviour:** creates the task and its subtasks as one change set, so the change checks of the MCP tool spec apply. The task starts in the accepted state.
+- **Returns:** the created task ids, or the violations. A suggestion older than the objects it planned over is refused with `version_conflict`, so the agent asks for a new one.
 
 ## Making the model AI-ready
 
@@ -155,7 +159,7 @@ The task type has its own state machine. Each move is a normal transition, with 
 #### Assignment
 
 - The assignee is a `Principal` from kernel-identity: a person, an agent or the automation engine.
-- Reassignment is a transition, so policies apply. Examples: an agent cannot take a task that needs approval; a task escalates to a person after two failed attempts.
+- Claiming, handing off and blocking are transitions of the task type, fired with `apply_change`. Policies apply to them like any transition. Examples: an agent cannot take a task that needs approval; a task escalates to a person after two failed attempts.
 - An agent works under its own principal. Its permissions come from that principal, not from the creator of the task.
 - When every remaining step can fire without a person, the task can be assigned to the automation engine, which fires the steps in order.
 
@@ -175,28 +179,25 @@ A task and its transition history are the plan record. No separate plan store is
 - A finished task records the method used, the assignee, the time taken and whether the objective held.
 - These records feed the self-improvement loop: history-based costs, methods ranked by success rate, and new methods proposed from tasks that worked. A person approves every new method before the planner uses it.
 
-### Task tools for the MCP server
+## Implementation tracks
 
-| Tool | Kind | Purpose |
-| --- | --- | --- |
-| `list_my_tasks` | Read | Tasks assigned to the calling principal, with objectives and status |
-| `get_task` | Read | One task with its subtasks, plan, objective status and history |
-| `suggest_task` | Read | Runs the planner for a goal and returns the suggestion unsaved |
-| `accept_suggestion` | Write | Creates the task and its subtasks from a suggestion, and assigns it |
-| `claim_task` | Write | Assigns a task to the calling principal, if policy allows |
-| `update_task` | Write | Reports progress, or moves the task to blocked with a reason |
-| `hand_off_task` | Write | Reassigns a task to another principal, if policy allows |
-
-### Added tracks
+The tracks follow the contracts-first pattern of the MCP tool spec. They reuse its Track 0 error format and change set, and their tools register in its Track A server. Track P0 lands first. The others run in parallel against fakes.
 
 | Track | Repo | Delivers | Real dependency later |
 | --- | --- | --- | --- |
-| P7. Action entities | sequeless-ontology | `sq:Action` individuals generated from the state machines, found by the schema tools | P3 for costs and effects |
-| P8. Task model | sequeless-ontology | The built-in task module: `sq:TaskDefinition`, `sq:Method`, `sq:Task`, its state machine, the rollup rules and the assignment policies | P3 for policies |
-| P9. Task expansion | The planner repo | Method expansion into proposed subtasks, the fallback to flat search, and the suggestion log | P4, P8 |
-| P10. Task tools | sequeless-mcp | The seven task tools, and the task id on `RunRecord` | P8, with fakes until it lands |
+| P0. Contracts | sequeless-ontology, sequeless-store | `Goal`, `Policy`, `Suggestion`, `Plan` and `PlanStep` types; the `TransitionAvailabilityPort` and `TransitionSimulationPort` interfaces; fakes and contract tests | None |
+| P1. Availability port | sequeless-store | A public port over `availableTransitions`, with trigger kind, fireability and hard policies | P3 for hard policies |
+| P2. Simulation port | sequeless-store, moved from sequeless-prototype | `TransitionDryRun` as a library port. It applies literal and expression effects to a copy of the object and recomputes derivations | None |
+| P3. Goal and policy model | sequeless-ontology | `sq:cost`, hard policy and `sq:effect` annotations, read through `BehaviourSource` | None |
+| P4. Planner | sequeless-knowledge or a new sequeless-planning repo | Flat search, plan ranking, explanations, blocking reasons and the suggestion log | P1, P2, P3; MCP Track E for missing facts |
+| P5. Planning tools | sequeless-mcp | `suggest` and `accept_suggestion` | P4, P8 |
+| P6. Evaluation | sequeless-mcp | Planning scenarios with known best plans, from the existing state machines | Runs against P4 |
+| P7. Action entities | sequeless-ontology | `sq:Action` individuals generated from the state machines, found by `search_schema` and `describe_class` | P3 for costs and effects |
+| P8. Task model | sequeless-ontology | The built-in task module: `sq:TaskDefinition`, `sq:Method`, `sq:Task`, its state machine with claim, hand-off and block transitions, the rollup rules and the assignment policies | P3 for policies |
+| P9. Task expansion | The planner repo | Method expansion into proposed subtasks, and the fallback to flat search | P4, P8 |
+| P10. Task history | sequeless-store | The task id on `RunRecord` for transitions fired for a task | P8 |
 
-Tracks P7, P8 and P10 can start right after P0, against fakes. Track P9 starts once P4 has a working flat search.
+Tracks P1, P2, P3, P7, P8 and P10 start right after P0. Track P4 starts with fakes. Track P9 starts once P4 has a working flat search.
 
 ## Open questions
 
