@@ -173,3 +173,33 @@ Add a read-only reasoning port to sequeless-knowledge, with a Jena adapter. Enta
 - **Time limits:** cap reasoning time per call. Return `unknown` with a note when the cap is hit.
 - **Annotations:** mark read tools `readOnlyHint: true`.
 - **Testing:** turn the competency questions into evaluation tasks for the agent.
+
+## Parallel implementation tracks
+
+One short contracts track lands first. After it, six tracks run in parallel, each in its own repo. Each track builds against fakes of the others. Integration swaps a fake for the real port.
+
+| Track | Repo | Delivers | Needs to start | Real dependency later |
+| --- | --- | --- | --- | --- |
+| 0. Contracts | sequeless-home, then a new MCP repo | Tool input and output schemas, the error format, the `ChangeSet` and `Statement` types, the `ReasoningPort` interface, and a fake for each port | Nothing | None |
+| A. MCP server | A new `sequeless-mcp` adapter repo | Transport, tool registry, resources, annotations, and wiring to ports by configuration | Track 0 | Swaps fakes for B to F as they land |
+| B. Schema discovery | sequeless-ontology | `search_schema`, `describe_class`, `relate_classes`, and disjointness and definitions in `SchemaSource` | Track 0 | None |
+| C. Object reads | sequeless-query | `find_objects` and `get_object`, with values flagged as asserted only | Track 0 | Track E for inferred values |
+| D. Validated writes | sequeless-store, sequeless-ontology | `validate_change` with SHACL, `apply_change` and `revert_change` | Track 0 | Track E for OWL checks and the new-inference report |
+| E. Reasoning | sequeless-knowledge | A new ADR, the `ReasoningPort` with a Jena adapter, `check_entailment`, and `explain` from derivation logging | Track 0 | None |
+| F. Hypotheses | sequeless-knowledge | `test_hypotheses` and `list_unknowns` | Track 0, with the fake `ReasoningPort` | Track E |
+| G. Evaluation | sequeless-home or the MCP repo | Competency questions as agent evaluation tasks, and contract tests for every port | Track 0 | Runs against each track as it lands |
+
+### Rules that keep the tracks independent
+
+- **Contracts freeze after Track 0.** A change to a tool schema or a port needs an ADR in that repo, and every track is told.
+- **Every port ships a fake and a contract test** in its testkit module, as the Sequeless repos already do. Tracks build and test against the fake.
+- **Real dependencies are additive.** Tracks C, D and F start with what they can do alone. They gain features when Track E lands. No track waits on Track E to ship a first version.
+- **Schema changes stay out of scope.** The impact check of a new ontology against stored objects is a later track, after D and E.
+- **`query_sparql` is deferred.** Objects live in PostgreSQL, so the tool needs an RDF view or query rewriting. That is its own decision.
+
+### Order of merging
+
+1. Track 0 merges.
+2. Tracks A, B, C, D, E and G start together. Track F starts with the fake reasoning port.
+3. The first working agent uses Track A with B, C and D. It can learn the schema, read objects and make validated writes.
+4. Track E lands. Track F and the inference parts of C and D then switch to the real reasoning port.
