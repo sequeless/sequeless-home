@@ -115,36 +115,89 @@ Today a transition exists only inside its state machine. Each transition becomes
 - The planner, the reasoner and the MCP tools read one definition. No tool keeps its own copy.
 - `BehaviourSource` keeps returning `StateMachineDefinition`. The action view is an additional read model, so current users of the state machines do not change.
 
-### Hierarchical tasks
+### Tasks as first-class objects
 
-Flat search struggles with large goals. A task layer sits above the actions, following hierarchical task networks (HTN).
+A task is a piece of work the system tracks, not only a recipe the planner uses. The design splits it in two.
 
-- An `sq:Task` is a named goal, such as "onboard a customer".
-- A task has one or more `sq:Method` entries. Each method is an ordered list of subtasks or actions, with an applicability condition written as a filter expression.
-- The planner expands a task into a method, then into the method's steps, until only actions remain. It falls back to flat search when no method applies.
-- The LLM may pick or propose a task for a goal in plain words. The planner checks every method against the ontology before it suggests anything.
+| Part | Lives in | Example |
+| --- | --- | --- |
+| Task definition (`sq:TaskDefinition`) with its methods (`sq:Method`) | The ontology | "Onboard a customer", with one method for self-serve and one for enterprise |
+| Task (`sq:Task`) | The store, as an ordinary object | "Onboard Acme", assigned to the billing agent, in progress |
 
-### Goal and outcome log
+Because a task is an ordinary Sequeless object, it gets querying, validation, history, the outbox and automation from the existing repos. No new storage is needed.
 
-`RunRecord` already records each fired or failed transition. It does not record why a transition was fired.
+The task type ships as a built-in ontology module, beside the `sq:` vocabulary. Each tenant's ontology imports it and may extend it, for example with a subclass that adds properties.
 
-- Each fired transition that came from a suggestion carries a `planId`, the goal and the step number.
-- When a plan ends, a plan record stores the goal, the steps taken, the result (reached, abandoned or blocked) and the time it took.
-- These records feed the self-improvement loop: history-based costs, methods ranked by success rate, and new methods proposed from plans that worked. A person approves every new method before the planner uses it.
+#### Hierarchy
+
+- A task has an optional `parentTask` relationship. Subtasks are child objects.
+- A method is an ordered list of steps. Each step is a subtask definition or an action. It carries an applicability condition written as a filter expression.
+- When the planner expands a task with a method, it creates the subtasks as suggested tasks. It falls back to flat search over actions when no method applies.
+- Rollup rules compute a parent's progress and status from its children. The existing `RollupRule` covers this.
+
+#### Objectives
+
+- A task holds its objective as a filter expression over the objects it is about, plus optional success criteria.
+- Completion is detected, not claimed. An `ON_CHANGE` transition moves the task to done when the objective holds. Nobody marks a task done while its objective is false.
+
+#### Lifecycle
+
+The task type has its own state machine. Each move is a normal transition, with guards and policies.
+
+| State | Meaning |
+| --- | --- |
+| Suggested | The planner or an agent proposed it. It carries the plan and the explanation |
+| Accepted | A person or a policy accepted it |
+| In progress | The assignee is working on it |
+| Blocked | It cannot continue. It carries the reason: a failing guard, a policy or a missing fact |
+| Done | The objective holds |
+| Abandoned | It was stopped. It carries the reason |
+
+#### Assignment
+
+- The assignee is a `Principal` from kernel-identity: a person, an agent or the automation engine.
+- Reassignment is a transition, so policies apply. Examples: an agent cannot take a task that needs approval; a task escalates to a person after two failed attempts.
+- An agent works under its own principal. Its permissions come from that principal, not from the creator of the task.
+- When every remaining step can fire without a person, the task can be assigned to the automation engine, which fires the steps in order.
+
+#### Suggestions
+
+The planner's output is a task in the suggested state, not a temporary tool response. People and agents can review, accept, assign and track it. Accepting a suggestion is a transition.
+
+#### Outcome history
+
+A task and its transition history are the plan record. No separate plan store is needed.
+
+- Each transition fired for a task carries the task id in its `RunRecord`.
+- A finished task records the method used, the assignee, the time taken and whether the objective held.
+- These records feed the self-improvement loop: history-based costs, methods ranked by success rate, and new methods proposed from tasks that worked. A person approves every new method before the planner uses it.
+
+### Task tools for the MCP server
+
+| Tool | Kind | Purpose |
+| --- | --- | --- |
+| `list_my_tasks` | Read | Tasks assigned to the calling principal, with objectives and status |
+| `get_task` | Read | One task with its subtasks, plan, objective status and history |
+| `suggest_task` | Read, creates a suggestion | Runs the planner for a goal and stores the result as a suggested task |
+| `claim_task` | Write | Assigns a task to the calling principal, if policy allows |
+| `update_task` | Write | Reports progress, or moves the task to blocked with a reason |
+| `hand_off_task` | Write | Reassigns a task to another principal, if policy allows |
 
 ### Added tracks
 
 | Track | Repo | Delivers | Real dependency later |
 | --- | --- | --- | --- |
 | P7. Action entities | sequeless-ontology | `sq:Action` individuals generated from the state machines, found by the schema tools | P3 for costs and effects |
-| P8. Task layer | sequeless-ontology, the planner repo | `sq:Task` and `sq:Method`, method expansion in the planner, and the fallback to flat search | P4 |
-| P9. Plan log | sequeless-store | `planId`, goal and step on `RunRecord`, a plan record store, and outcome reporting | P5 for the plan ids |
+| P8. Task model | sequeless-ontology | The built-in task module: `sq:TaskDefinition`, `sq:Method`, `sq:Task`, its state machine, the rollup rules and the assignment policies | P3 for policies |
+| P9. Task expansion | The planner repo | Method expansion into suggested subtasks, and the fallback to flat search | P4, P8 |
+| P10. Task tools | sequeless-mcp | The six task tools, and the task id on `RunRecord` | P8, with fakes until it lands |
 
-Tracks P7 and P9 can start right after P0, against fakes. Track P8 starts once P4 has a working flat search.
+Tracks P7, P8 and P10 can start right after P0, against fakes. Track P9 starts once P4 has a working flat search.
 
 ## Open questions
 
 - Should the planner live in sequeless-knowledge, which its read-only ADR allows, or in a new repo of its own?
 - Should hard policies be filter expressions, as proposed, or SHACL shapes?
 - How should webhook effects be declared when the receiving system is not modelled?
-- Should a suggestion ever fire on its own, or always wait for a person or an agent to confirm?
+- Should an accepted task ever start on its own, or always wait for its assignee?
+- Should `suggest_task` store a suggestion, which is a write, or return it until someone accepts it? Storing it keeps suggestions reviewable, but knowledge is read-only by its ADR 0001.
