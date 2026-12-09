@@ -103,6 +103,45 @@ The tracks follow the contracts-first pattern of the MCP spec. Track P0 lands fi
 | P5. MCP tools | sequeless-mcp | The four read tools and `fire_transition` | P4 |
 | P6. Evaluation | sequeless-mcp or sequeless-home | Planning scenarios with known best plans, from the existing state machines | Runs against P4 |
 
+## Making the model AI-ready
+
+The state machines stay. They are explicit, deterministic and checkable, which keeps an agent from guessing. Three additions expose them better.
+
+### Actions as ontology entities
+
+Today a transition exists only inside its state machine. Each transition becomes an `sq:Action` individual in the ontology. It links to its state machine and holds its preconditions, declared effects, cost and required `Operation` as data.
+
+- Agents discover actions with the same schema tools they use for classes. `search_schema` finds them, and `describe_class` lists the actions a type supports.
+- The planner, the reasoner and the MCP tools read one definition. No tool keeps its own copy.
+- `BehaviourSource` keeps returning `StateMachineDefinition`. The action view is an additional read model, so current users of the state machines do not change.
+
+### Hierarchical tasks
+
+Flat search struggles with large goals. A task layer sits above the actions, following hierarchical task networks (HTN).
+
+- An `sq:Task` is a named goal, such as "onboard a customer".
+- A task has one or more `sq:Method` entries. Each method is an ordered list of subtasks or actions, with an applicability condition written as a filter expression.
+- The planner expands a task into a method, then into the method's steps, until only actions remain. It falls back to flat search when no method applies.
+- The LLM may pick or propose a task for a goal in plain words. The planner checks every method against the ontology before it suggests anything.
+
+### Goal and outcome log
+
+`RunRecord` already records each fired or failed transition. It does not record why a transition was fired.
+
+- Each fired transition that came from a suggestion carries a `planId`, the goal and the step number.
+- When a plan ends, a plan record stores the goal, the steps taken, the result (reached, abandoned or blocked) and the time it took.
+- These records feed the self-improvement loop: history-based costs, methods ranked by success rate, and new methods proposed from plans that worked. A person approves every new method before the planner uses it.
+
+### Added tracks
+
+| Track | Repo | Delivers | Real dependency later |
+| --- | --- | --- | --- |
+| P7. Action entities | sequeless-ontology | `sq:Action` individuals generated from the state machines, found by the schema tools | P3 for costs and effects |
+| P8. Task layer | sequeless-ontology, the planner repo | `sq:Task` and `sq:Method`, method expansion in the planner, and the fallback to flat search | P4 |
+| P9. Plan log | sequeless-store | `planId`, goal and step on `RunRecord`, a plan record store, and outcome reporting | P5 for the plan ids |
+
+Tracks P7 and P9 can start right after P0, against fakes. Track P8 starts once P4 has a working flat search.
+
 ## Open questions
 
 - Should the planner live in sequeless-knowledge, which its read-only ADR allows, or in a new repo of its own?
