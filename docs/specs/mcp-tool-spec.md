@@ -98,6 +98,10 @@ These tools are read-only.
 - **Inputs:** a change ID.
 - **Returns:** the inverse change set, or a conflict when later changes depend on it.
 
+### `list_available_actions` and `fire_transition`
+
+Objects with a state machine change state through transitions, not plain writes. `list_available_actions` (read-only) returns each transition from the current state, whether its guard passes, and why not. `fire_transition` (write) calls the store's `TransitionService.fire` with the expected version. The next-action suggestion spec (`next-action-suggestion-spec.md`) covers both.
+
 Schema changes stay out of these tools at first. The agent proposes them as text for a person to review.
 
 ## Hypothesis tools
@@ -151,6 +155,7 @@ The first codes are `disjoint_violation`, `domain_range_violation`, `cardinality
 | `find_objects`, `get_object` | sequeless-query: `QueryService` browse and read | Present. Inferred values are not flagged. |
 | `query_sparql` | None | Missing. Objects live in PostgreSQL, not an RDF store. |
 | `validate_change` | sequeless-ontology: `ShapeValidationPort`; sequeless-store: validation | SHACL per object is present. OWL checks and inference reports are missing. |
+| `list_available_actions`, `fire_transition` | sequeless-store: `StateMachineInterpreter.availableTransitions`, `TransitionService` | Firing is present. Availability is not a public API yet. |
 | `apply_change`, `revert_change` | sequeless-store: command side and outbox | Writes are present. Revert is new. |
 | `check_entailment`, `explain` | sequeless-knowledge: a new reasoning port | Missing. |
 | `test_hypotheses`, `list_unknowns` | sequeless-knowledge: a new reasoning port | Missing. |
