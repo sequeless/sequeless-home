@@ -11,6 +11,7 @@ true across all of them. Each repo keeps its own glossary, ADRs and commands.
 - Domain docs: each repo has one `GLOSSARY.md` and `docs/adr/`. Read the glossary
   before the ADRs. See `docs/agents/domain.md`.
 - READMEs follow `docs/agents/readme-standard.md`.
+- Cross-repo specs live in `docs/specs/`. `docs/specs/hydra.md` covers how the API uses Hydra and JSON-LD.
 
 ## Other Repos
 
