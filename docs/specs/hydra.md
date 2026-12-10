@@ -2,6 +2,8 @@
 
 **Status of this document.** Draft. This spec describes the Sequeless prototype at the time of writing. It is not a standard. It follows the [Hydra Core Vocabulary](https://www.hydra-cg.com/spec/latest/core/), a W3C Community Group draft, and [JSON-LD 1.1](https://www.w3.org/TR/json-ld11/), a W3C Recommendation. Parts marked *not built* are planned but missing from the prototype.
 
+**Publication.** Once implemented, this spec is published as a page on the website at [sequeless.org/hydra/](https://sequeless.org/hydra/). The page's source is `hydra.md` in the [sequeless.github.io](https://github.com/sequeless/sequeless.github.io) repo, with `permalink: /hydra/`.
+
 ## 1. Introduction
 
 The Sequeless API describes itself. A client starts from one URL, follows links, and learns from the responses which types exist and what their properties are. It does not need a copy of the API's routes before it starts.
