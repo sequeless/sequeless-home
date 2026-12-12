@@ -61,7 +61,7 @@ A request sent to one target, asking it to do something; the target can accept o
 _Avoid_: message, request (when meaning a Command)
 
 **Store Command**:
-A Command to a Store: add, edit or delete an object, or fire a transition. It is the only way a Store changes.
+A Command to a Store: add, edit or delete an object, or fire a transition. It is the only way a caller changes an object. The Store also recomputes derived values itself, after a commit, without a Store Command.
 _Avoid_: mutation, write, update request
 
 **Command side**:
@@ -121,7 +121,7 @@ An action automation does in reaction to an event: sending a Command to a Store 
 _Avoid_: action, external call
 
 **Run**:
-One recorded outcome of an automated transition: fired or failed. A Run comes from what the Store already records, so a guard refusal and a stale timer leave no Run.
+One recorded outcome of a fired transition: FIRED, or FAILED when an automated action fails after its retries. A transition fired by a user action also has a Run. A Run comes from what the Store already records, so a guard refusal and a stale timer leave no Run.
 _Avoid_: execution, job, history entry
 
 **Dry run**:
