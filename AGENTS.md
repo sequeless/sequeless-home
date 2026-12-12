@@ -30,3 +30,4 @@ before changing it.
 - sequeless-automation (runtime ingress, timers, trigger evaluator and actions): `../sequeless-automation`. Clone from git@github.com:sequeless/sequeless-automation.git if missing.
 - sequeless-knowledge (read-only knowledge deduction over Sequeless data): `../sequeless-knowledge`. Clone from git@github.com:sequeless/sequeless-knowledge.git if missing.
 - sequeless.github.io (the organization's GitHub Pages site): `../sequeless.github.io`. Clone from git@github.com:sequeless/sequeless.github.io if missing.
+- learn (the Learn course, a crash course on the ideas behind Sequeless, served at https://sequeless.org/learn/): `../learn`. Clone from git@github.com:sequeless/learn.git if missing. It is a Jekyll site. Read its `AGENTS.md` before changing it.
