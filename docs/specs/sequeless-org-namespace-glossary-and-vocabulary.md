@@ -40,11 +40,11 @@ When the work is complete, these conditions are true:
 ## Decisions
 
 - **D1.** Change all IRIs under `https://sequeless.dev/`. Keep the path after the domain. For example, `https://sequeless.dev/ns/meta#label` becomes `https://sequeless.org/ns/meta#label`.
-- **D2.** Do not keep the old IRIs as aliases. All Sequeless modules are before version 1.0, so a breaking change is permitted.
-- **D3.** Change the stored ontology documents with one Flyway migration in sequeless-store. The migration changes only the `sq:` IRI, `https://sequeless.dev/ns/meta`. Tenant namespaces are tenant data, so the migration does not change them.
+- **D2.** Do not keep the old IRIs as aliases. Do not add a database migration. No deployed instance of Sequeless exists, so no stored data uses the old IRIs.
+- **D3.** Release each change as a patch version.
 - **D4.** The Vocabulary page has the permalink `/ns/meta/`. Thus the namespace IRI opens the page, and each term IRI opens the row of that term.
 - **D5.** The page shows the terms from a data file, `_data/vocabulary.yml`. The Docs page uses the same method with `_data/modules.yml`.
-- **D6.** Copy the glossary into sequeless-home without a change to the text. Correct the differences between the glossaries in a different unit of work.
+- **D6.** Copy the glossary into sequeless-home without a change to the text. Issue [sequeless-home#6](https://github.com/sequeless/sequeless-home/issues/6) tracks the reconciliation of the glossaries.
 
 If the owner does not agree with a decision, change this section before the work starts.
 
@@ -75,10 +75,9 @@ The IRIs are in these groups:
 ### Rules
 
 - **A1.** Replace the text `https://sequeless.dev/` with `https://sequeless.org/`. Also replace `http://sequeless.dev/` in `rule-inspector.spec.ts` in sequeless-ui. Do not change other text.
-- **A2.** A change to a public IRI is a breaking change. Use the commit type `feat!:`, so that release-please makes a new minor version.
+- **A2.** Use the commit type `fix:`, so that release-please makes a new patch version (Decision D3).
 - **A3.** Do not change the records of finished work. These are `docs/specs/` and `docs/extraction/` in sequeless-prototype, the ADRs and the `CHANGELOG.md` files. They tell what was true at that time.
 - **A4.** Change the documents that tell the current state. In sequeless-prototype, these are `docs/architecture/sq-vocabulary.md`, `docs/architecture/derived-properties.md` and `docs/overview/contracts/rest-api.md`.
-- **A5.** An ontology document can import the old IRI after the change. Then `OntModelBuilder` gives an `ERROR` `OntologyIssue`. The message of that issue must give the new IRI.
 
 ### Steps
 
@@ -88,15 +87,11 @@ Do the steps in this order. Start a step only after the release of the step befo
 2. sequeless-ontology:
    1. Change `SQ_META_IRI`, `SqVocabulary.java`, `sq-schema.ttl` and `sq-behaviour.ttl`.
    2. Change the fixtures in `ontology-testfixtures` and the tests in `schema-contract`.
-   3. Add the message of Rule A5. Add a test that imports the old IRI and expects that message.
-   4. Merge the release PR. The release makes new versions of `ontology-jena-adapter` and `ontology-testfixtures`.
+   3. Merge the release PR. The release makes new versions of `ontology-jena-adapter` and `ontology-testfixtures`.
 3. sequeless-query: Change `StateField.IRI`. Merge the release PR of `query-field`.
 4. sequeless-store:
    1. Change `Fixtures.java` and `unknown-plugin.ttl` in `store-testkit`, and change the tests.
-   2. Add the next Flyway migration, `V13`, to the Command set in `store-postgres-jsonb-adapter`.
-   3. In `sq_ontology_document.content`, the migration changes `https://sequeless.dev/ns/meta` to `https://sequeless.org/ns/meta`.
-   4. If `PostgresMigrationFrozenSetsTest` needs a new frozen migration set, add it.
-   5. Merge the release PR.
+   2. Merge the release PR.
 5. sequeless-automation: Change the two tests in `automation-core`. This change does not need a release.
 6. sequeless-build: Change the BOM to the new versions of steps 2 to 4. Read `CLAUDE.md` first: you cannot undo a merged release PR.
 7. sequeless-prototype:
@@ -104,12 +99,13 @@ Do the steps in this order. Start a step only after the release of the step befo
    2. Change the main code in the table above.
    3. Copy `reference.ttl` from the released `ontology-testfixtures`. `OntologyFixtureDriftTest` compares the two files byte for byte.
    4. Change the tests and the documents of Rule A4.
+   5. A local database can contain ontology documents that import the old IRI. Remove it with `docker compose down -v`.
 
 ### Checks
 
 1. In each repository, run its gate. For sequeless-prototype, the gate is `mvn spotless:apply && mvn -B -Prelease verify`.
 2. In each repository, run `grep -rIl 'sequeless\.dev' --exclude-dir=.git .`. Make sure that it finds only the files of Rule A3.
-3. Put an ontology document from before the change in the database. Start sequeless-prototype. Make sure that the migration changes the document and that the document loads.
+3. Start sequeless-prototype with an empty database. Make sure that `reference.ttl` loads.
 
 ## Part B: the glossary
 
@@ -191,7 +187,7 @@ The page has these sections, in this order:
 
 ## Out of scope
 
-- Correct the differences between the system glossary and the glossaries of sequeless-store and sequeless-automation. These are the terms "Business object", "Store event" and "Side effect".
+- Reconcile the system glossary with the glossaries of the module repositories. Issue [sequeless-home#6](https://github.com/sequeless/sequeless-home/issues/6) tracks this work.
 - Move `sq-vocabulary.md` from sequeless-prototype to sequeless-ontology.
 - Add pages for the `ns/api#` and `ns/query#` IRIs.
 - Add a test that compares `_data/vocabulary.yml` with the Turtle files.
@@ -200,4 +196,3 @@ The page has these sections, in this order:
 ## Open items for the owner
 
 1. Does the organization own the domain sequeless.dev? If yes, redirect it to sequeless.org. If no, a different person can buy it and serve content at the old IRIs.
-2. Agree to D2 and D3, or select a different method before Part A starts.
