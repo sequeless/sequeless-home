@@ -42,8 +42,10 @@ The domain core does not depend on any technology. Each external concern is a po
 | `ObjectStorePort` | `postgres` | `sequeless.persistence.adapter` |
 | `ReadPort`, `BrowsePort`, `QueryPort` | `postgres` | `sequeless.query.adapter` |
 | `ExpressionPort` | `jexl` | `sequeless.expression.adapter` |
-| `AutomationPort` | `temporal` | `sequeless.automation.adapter` |
+| `AutomationPort` | None set. The options are `inprocess` and `temporal`. | `sequeless.automation.adapter` |
 | `AuthorizationPort` | `permit-all` | `sequeless.authz.adapter` |
+
+The prototype's decision record DR-09 names `temporal` as the default automation adapter. The shipped `application.yaml` does not set `sequeless.automation.adapter`. So no automation adapter loads, and the outbox relay claims no row.
 
 ```mermaid
 flowchart LR
@@ -52,7 +54,7 @@ flowchart LR
   P -.-> J["Jena, SHACL"]
   P -.-> PG["PostgreSQL JSONB"]
   P -.-> JX["JEXL"]
-  P -.-> T["Temporal"]
+  P -.-> T["In-process or Temporal"]
   P -.-> PA["Permit-all"]
 ```
 
@@ -116,7 +118,7 @@ The core evaluates each guard through the expression port. A guard is a JEXL exp
 
 The two writes succeed together or fail together. No state change exists without its outbox row.
 
-The outbox relay runs on a schedule. The default poll interval is 1000 ms. The relay claims one row with `FOR UPDATE SKIP LOCKED`. It sends the row to the automation port. It marks the row processed in the same transaction. A row that fails three dispatches is dead-lettered [DR-23].
+The outbox relay runs on a schedule. The default poll interval is 1000 ms. The relay claims one row with `FOR UPDATE SKIP LOCKED`. It sends the row to the automation port. It marks the row processed in the same transaction. It then claims the next row. It stops when the queue is empty or when a dispatch fails. A row that fails three dispatches is dead-lettered [DR-23].
 
 The `TransitionFired` row holds a snapshot of the object properties, taken when the transition fires. A retry reads this snapshot. A retry never reads the current object. A retry therefore gives the same result as the first attempt [automation.md §2].
 
@@ -155,7 +157,7 @@ stateDiagram-v2
 
 ### 3.4 Browse and read
 
-`GET /api/objects/{type}` returns a filtered, sorted and paged list. The request can include criteria, a text search term, sorts, a page and facet properties. The query port runs one query against the JSONB table. A browse of an abstract type includes all of its concrete subtypes.
+`GET /api/objects/{type}` returns a filtered, sorted and paged list. The request can include criteria, a text search term, sorts, a page and facet properties. The query port runs a count query, a page query and one query for each facet against the JSONB table. These queries run in one read-only transaction. A browse of an abstract type includes all of its concrete subtypes.
 
 Facet buckets sort by count, highest first. Ties sort by value, in Unicode code point order [DR-22].
 
@@ -180,6 +182,7 @@ The automation runs are visible through `GET /api/automation/{type}/runs` and `/
 - The build gate is `mvn spotless:apply && mvn -B -Prelease verify` on JDK 25.
 - The prototype consumes released artifacts. Breaking changes in those artifacts reach this application when it upgrades. The namespace change from `sequeless.dev` to `sequeless.org` is the most important one.
 - The application was not run for this document. The diagrams show intended behaviour from the documents and the code structure. The automation document states that its behaviour was not re-checked.
+- [scalability-assessment.md](scalability-assessment.md) checks this document against the released code. It assesses the risks to scale up and to scale down.
 
 ## Sources
 
