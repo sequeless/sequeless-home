@@ -8,8 +8,9 @@ true across all of them. Each repo keeps its own glossary, ADRs and commands.
 - Issues live in each repo's GitHub Issues. See `docs/agents/issue-tracker.md`.
 - Design: hexagonal architecture, minimal and modular, open to evolution.
   See `docs/agents/design-preferences.md`. A repo's own copy, where it has one, wins.
-- Domain docs: each repo has one `GLOSSARY.md` and `docs/adr/`. Read the glossary
-  before the ADRs. See `docs/agents/domain.md`.
+- Domain docs: the system glossary is `GLOSSARY.md` in this repository. A repo can
+  have its own `GLOSSARY.md` for the terms that only it uses. Read the system glossary,
+  then the repo glossary, then the ADRs in `docs/adr/`. See `docs/agents/domain.md`.
 - READMEs follow `docs/agents/readme-standard.md`.
 
 ## Other Repos
@@ -17,7 +18,7 @@ true across all of them. Each repo keeps its own glossary, ADRs and commands.
 Each repo sits beside this one. Read a repo's `CLAUDE.md` and `CONTRIBUTING.md`
 before changing it.
 
-- sequeless-prototype (the full system prototype the modules were extracted from): `../sequeless-prototype`. Clone from git@github.com:sequeless/sequeless-prototype.git if missing. Read its `CLAUDE.md`, then `docs/agents/handoff.md`. Its `GLOSSARY.md` is the system-wide language.
+- sequeless-prototype (the full system prototype the modules were extracted from): `../sequeless-prototype`. Clone from git@github.com:sequeless/sequeless-prototype.git if missing. Read its `CLAUDE.md`, then `docs/agents/handoff.md`.
 - sequeless-build (parent POM, reusable workflows, Renovate preset and BOM): `../sequeless-build`. Clone from git@github.com:sequeless/sequeless-build.git if missing. Read its `CLAUDE.md` before touching a release: merging a release PR publishes and cannot be undone.
 - sequeless-template (template for new Sequeless repos): `../sequeless-template`. Clone from git@github.com:sequeless/sequeless-template.git if missing.
 - sequeless-kernel (identity and value types shared by every module): `../sequeless-kernel`. Clone from git@github.com:sequeless/sequeless-kernel.git if missing.
