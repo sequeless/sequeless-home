@@ -75,6 +75,9 @@ The course expects that the reader does not know these things. It teaches them f
 - **D11.** All examples use one domain through the course: the types of `reference.ttl` in sequeless-ontology, such as `ex:Task`, `ex:WorkItem` and `ex:Project`. The `ex:Order` example of the product site can appear where a lesson compares with that site.
 - **D12.** Hands-on lessons run against sequeless-prototype on the reader's computer. They use `curl` and Turtle files only. They need no SDK and no code in a programming language.
 - **D13.** Write the lessons in plain English, with the rules of `docs/agents/readme-standard.md`: sentences of 25 words or fewer, the active voice, no contractions and no em dashes.
+- **D14.** Sequeless is at level 3 of the Richardson Maturity Model. Hydra operations are in progress. Lessons 4 and 5 say this.
+- **D15.** Do not teach the Spring Boot sync starter of sequeless-home PRs [#1](https://github.com/sequeless/sequeless-home/pull/1) and [#2](https://github.com/sequeless/sequeless-home/pull/2). Do not link to `connect-existing-systems.md`. Add the starter to lesson 20 in a later change.
+- **D16.** Do not add the course to the top navigation of sequeless.org. Link to it from the Docs page, the hero buttons and the FAQ only.
 
 If the owner does not agree with a decision, change this section before the work starts.
 
@@ -94,8 +97,8 @@ The course has six parts and 20 lessons. Each row gives the facts that the "In S
 | No. | Slug | You already know | The idea | In Sequeless |
 |---|---|---|---|---|
 | 3 | `resources-and-methods` | CRUD endpoints such as `GET /users/42`. | REST models a system as resources with URIs. HTTP methods have defined meanings: `GET` is safe, `PUT` and `DELETE` are idempotent, and `POST` is neither. | The generic routes are `/api/objects/{type}` and `/api/objects/{type}/{id}`. One set of routes serves every type that the Ontology defines. Show the method table of `rest-api.md` in sequeless-prototype. |
-| 4 | `richardson-maturity-model` | An API that is "RESTful" in name only. | The Richardson Maturity Model has four levels: 0, one endpoint for all calls; 1, resources; 2, HTTP methods and status codes; 3, hypermedia controls. | Sequeless meets level 2. It is partly at level 3: responses carry links and a Hydra description, but Hydra operations are not built yet. Say that this placement is the view of this course. |
-| 5 | `hateoas-and-hydra` | A client with hard-coded URLs, made again from OpenAPI after each server change. | HATEOAS: the server tells the client what it can do next, with links in each response. Hydra is an RDF vocabulary that describes these links and operations. | Each response has a `Link` header with the rel `http://www.w3.org/ns/hydra/core#apiDocumentation`. `/api/entrypoint` and `/api/doc` are the Discovery surface. `GET /api/objects/{type}/{id}/transitions` lists the transitions with `available` and `reason`. Link to `apis.md` on the product site for OpenAPI and Hydra. |
+| 4 | `richardson-maturity-model` | An API that is "RESTful" in name only. | The Richardson Maturity Model has four levels: 0, one endpoint for all calls; 1, resources; 2, HTTP methods and status codes; 3, hypermedia controls. | Sequeless is at level 3. Responses carry links, and a Hydra description generated from the Ontology tells a client what the API serves. Hydra operations, which tell a client what it can do next, are in progress. Name the commit at which the lesson is true. |
+| 5 | `hateoas-and-hydra` | A client with hard-coded URLs, made again from OpenAPI after each server change. | HATEOAS: the server tells the client what it can do next, with links in each response. Hydra is an RDF vocabulary that describes these links and operations. | Each response has a `Link` header with the rel `http://www.w3.org/ns/hydra/core#apiDocumentation`. `/api/entrypoint` and `/api/doc` are the Discovery surface. `GET /api/objects/{type}/{id}/transitions` lists the transitions with `available` and `reason`. Hydra operations are in progress (Decision D14). Link to `apis.md` on the product site for OpenAPI and Hydra. |
 | 6 | `http-semantics` | Optimistic locking with a version column, and an error body that each API shapes in its own way. | Content negotiation with `Accept`. Conditional requests with `ETag` and `If-Match`. Problem details (RFC 9457) as one shape for errors. | A response can be JSON, JSON-LD or Turtle. An object has an `ETag`. `PUT` and the transition `POST` need a version and return 428 without one, and 409 `stale-object` when it is old. Errors are `ProblemDetail` bodies. A validation error has `source` and `violations`. |
 
 ### Part 3: Linked data
@@ -130,7 +133,7 @@ The course has six parts and 20 lessons. Each row gives the facts that the "In S
 | No. | Slug | What the reader does | In Sequeless |
 |---|---|---|---|
 | 19 | `build-your-first-model` | Starts the prototype. Writes a Turtle file with one type, one SHACL shape and one state machine with a `sq:Webhook` action. Imports it with a dry run first. Adds an object, reads it as JSON-LD and as Turtle, sends an edit that fails validation, and fires a transition. Reads the Run. | The commands of the README of sequeless-prototype. `POST /api/ontology?mode=dryRun`, then `POST /api/ontology`. `POST /api/objects/{type}`, `GET /api/objects/{type}/{id}`, `PUT` with `If-Match`, and `POST .../transitions/{name}`. |
-| 20 | `connect-your-systems` | Learns the three ways to connect a system, and which ones are built. | Built: a client calls the REST API; a `sq:Webhook` action calls the system; the system sends `POST /api/objects/{type}/{id}/signals/{name}` to fire an `sq:ExternalSignal` transition, and gets 202. Proposed: the Spring Boot starter that syncs models (sequeless-home PRs [#1](https://github.com/sequeless/sequeless-home/pull/1) and [#2](https://github.com/sequeless/sequeless-home/pull/2)) and the MCP server over Hydra ([#5](https://github.com/sequeless/sequeless-home/pull/5)). Link to `connect-existing-systems.md` on the product site. |
+| 20 | `connect-your-systems` | Learns the ways to connect a system that Sequeless has now. | Built: a client calls the REST API; a `sq:Webhook` action calls the system; the system sends `POST /api/objects/{type}/{id}/signals/{name}` to fire an `sq:ExternalSignal` transition, and gets 202. Proposed: the MCP server over Hydra ([#5](https://github.com/sequeless/sequeless-home/pull/5)). Do not teach the Spring Boot sync starter (Decision D15). |
 
 ### Rules for the lessons
 
@@ -138,7 +141,7 @@ The course has six parts and 20 lessons. Each row gives the facts that the "In S
 - **L2.** Each code example is a valid document of its syntax. A Turtle example declares its prefixes, or the lesson says which prefixes it uses.
 - **L3.** Each "In Sequeless" fact names a file, a type, an endpoint or a setting that a reader can find. Link to the file on GitHub at a commit, not at `main`, so that the link does not break.
 - **L4.** Use the terms of the system glossary with their meaning, such as Ontology, Schema, Behaviour, Store and Context document. Do not define these terms again. Link to them with the full URL, for example `https://github.com/sequeless/sequeless-home/blob/main/GLOSSARY.md#ontology-and-what-is-compiled-from-it`.
-- **L5.** Say what Sequeless does not do when a reader can expect it. At the commits above, Sequeless has no triple store, no SPARQL endpoint, no login and no Hydra operations.
+- **L5.** Say what Sequeless does not do when a reader can expect it. At the commits above, Sequeless has no triple store, no SPARQL endpoint, and no login. Hydra operations are in progress: teach them only when they are built.
 - **L6.** Mark each proposal with the `.note` box and the text "Proposed, not built", as `connect-existing-systems.md` does.
 - **L7.** Each lesson ends with two or three questions, with the answers in a `<details>` element. The self-check needs no script.
 - **L8.** The hands-on lessons (19 and 20) give each command and the expected response. Run each command against the prototype at the commit that the lesson names before the merge.
@@ -200,6 +203,4 @@ All files are in the new repository, except where the table names another reposi
 
 ## Open items for the owner
 
-1. The course says that Sequeless meets level 2 of the Richardson Maturity Model and is partly at level 3 (lesson 4). Do you agree with this placement?
-2. Lesson 20 teaches proposals that can change. Must the course teach them now, or only after they are built?
-3. Must the course be in the top navigation of sequeless.org? This specification adds it to the Docs page and to the hero buttons only.
+None. The owner settled the earlier open items as Decisions D14, D15 and D16.
