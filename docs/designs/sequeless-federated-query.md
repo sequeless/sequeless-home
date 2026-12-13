@@ -132,7 +132,8 @@ The application never has to store the ID. The starter computes it from the key.
 
 | Part | Rule |
 |---|---|
-| Key declaration | The application marks its key properties with a new annotation, for example `sq:keyPart`, each with its position (`sq:keyOrder 1`, `2`, ...). One part or many. |
+| Key declaration | The standard OWL 2 axiom `owl:hasKey` on the entity class, with an ordered list of its key properties: `:Task owl:hasKey ( :projectCode :taskNumber )`. One property or many. The list order is the order of the parts in the canonical key. No new `sq:` term is needed. External, not verified in repo: `owl:hasKey` is defined in OWL 2 (W3C), and two individuals with equal values for every key property are the same individual, which is the meaning this contract needs. `owl:hasKey` is not used in any Sequeless repository today. |
+| Key rules | Each entity class has exactly one `owl:hasKey`. Each key property is single-valued (`sh:minCount 1`, `sh:maxCount 1` in the entity's shape). A key property's value must not change (see below). Every key property is therefore treated as immutable; no separate "immutable" term is needed. The existing `sq:readOnly` (`sq-schema.ttl:52`) means something else and is not reused. |
 | Canonical key | The key parts in declared order, each written in a fixed text form (canonical lowercase UUID, ISO 8601 date, decimal without trailing zeros, and so on), joined with a separator that is escaped inside values. The spec of this form is part of the contract, so the starter and Sequeless compute the same text. |
 | ID value | A name-based UUID of the type IRI and the canonical key. This is the D5 calculation. External, not verified in repo: name-based UUIDs (versions 3 and 5) are defined in RFC 9562. On the JSON wire, the ID is the lowercase canonical string. |
 | Identity IRI | `urn:uuid:<id>`. This is already the form the SHACL validator gives every object and every reference (`ShaclDataGraphBuilder.java:71,86`). |
@@ -169,7 +170,7 @@ What flattening loses:
 
 For federated types this matters less: the service evaluates `price.currency is 'EUR'` itself. But the query layer reads a dotted path as a traversal across a relationship, and the browse port refuses traversal (`BrowsePort.java:72-79`). The field model needs a second kind of path segment, "into a value object", that a remote port may accept. For mirrored types, the choice is open: flatten, or add a structured value to the kernel.
 
-The `sq:` vocabulary has none of the new terms (`sq:EntityShape`, `sq:ValueObject`, `sq:keyPart`, `sq:keyOrder`, `sq:heldBy`).
+The `sq:` vocabulary has none of the new terms (`sq:EntityShape`, `sq:ValueObject`, `sq:heldBy`). Keys use the standard `owl:hasKey`.
 
 ### The relation in the test case
 
@@ -193,7 +194,7 @@ Some of these terms exist already. `sq:filterable`, `sq:sortable`, `sq:searchabl
 |---|---|---|---|
 | Filterable, sortable, searchable, facetable | property | exists | The same four flags the query layer uses (`Capabilities.java:38`). |
 | Operators allowed | property | new, for example `sq:allowedOperator sq:eq` | Mirrors `FieldDefinition.permittedOperators`. Lets the planner refuse rather than send. |
-| Key parts and their order | property | new, `sq:keyPart`, `sq:keyOrder` (section 3) | To compute the ID. |
+| Key properties and their order | type | `owl:hasKey` (OWL 2, section 3) | To compute the ID. |
 | Unique tie-break sort key | type | new | Stable pages need a total order, as the native port guarantees. |
 | Largest page size | type | new | So Sequeless never asks for more. |
 | Largest `is in` list, largest filter | type | new | So Sequeless splits or refuses (section 5). |
