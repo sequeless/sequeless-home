@@ -180,7 +180,9 @@ Deferred: native objects that refer to application objects. The store refuses a 
 
 ### D10. The join limit is one global Sequeless setting
 
-The limit on how many native objects a join may match is a setting of the Sequeless instance. Default 1,000. It can be raised or removed. It is not set per application, per registration or per relationship. A separate spec documents the change to `PathResolver`: `docs/specs/global-join-limit.md`, draft PR #12. The value `0` removes the limit.
+The limit on how many native objects a join may match is a setting of the Sequeless instance: `sequeless.query.join.max-targets`. Default 1,000. The value `0` removes the limit. It is not set per application, per registration or per relationship, and a registered application cannot change it. The limit protects the server's memory and database work. A per-tenant value would let one tenant use the budget of the whole server.
+
+Today the limit is a constant, `MAX_TARGETS = 1000`, in the prototype's `PathResolver` (`PathResolver.java:36`). The resolver reads page 0, and page 1 only when more than 500 match. Raising the constant alone is wrong: a raised limit would return the first 1,000 IDs with no error. The change must read every page of 500 until every ID is read. If a page comes back empty before the total is reached, the read fails. It never returns a partial list, and the failure is not the "narrow the filter" refusal.
 
 With `S` a service's declared `is in` limit and `L` the join limit:
 
