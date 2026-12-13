@@ -115,7 +115,11 @@ An entity has a **key** and an **ID**.
 - **The key** is what the application uses. It may be composite and made of parts of the state, for example `(projectCode, taskNumber)`. It is declared with the OWL 2 axiom `owl:hasKey`, with the key properties in order: `:Task owl:hasKey ( :projectCode :taskNumber )`. Each entity class has exactly one. Each key property has exactly one value (`sh:minCount 1`, `sh:maxCount 1`).
 - **The ID** is what Sequeless uses: a name-based UUID of the type IRI and the canonical key. The canonical key is the key parts in declared order, each in a fixed text form, joined with an escaped separator. The starter and Sequeless compute the same UUID. The application never stores it.
 - **The identity IRI** is `urn:uuid:<id>`, the form SHACL validation already uses. The HTTP URL is a locator, not the identity. The application may publish a readable key IRI as a second name.
-- **Key parts must not change.** A new key gives a new ID, which Sequeless sees as a delete and a create. An application whose natural key can change declares a key that does not change (a UUID column or a sequence). An entity whose whole state is its key is a value object.
+- **Rule: key values never change.** Once an entity exists, the value of each of its key properties is fixed. An application that breaks this rule does not meet the contract. A new key would give a new ID, which Sequeless would see as a delete and a create, and every reference to the old ID would break.
+  - An application whose natural key can change declares a key that does not change instead, for example a UUID column or a sequence, and keeps the natural key as an ordinary property.
+  - An entity whose whole state is its key is a value object, not an entity.
+  - The starter refuses an update that changes a key property, when the key is not the JPA identifier. External, not verified in repo: JPA does not let an application change an entity's identifier, so a key taken from `@Id`, `@IdClass` or `@EmbeddedId` is already fixed.
+  - Sequeless does not try to detect a changed key. It has no earlier state to compare with.
 
 The starter derives `owl:hasKey` from the JPA identifier by default (`@Id`, `@IdClass`, `@EmbeddedId`), and the declaration (D18) can override it. External, not verified in repo: the JPA composite identifier annotations, `owl:hasKey` in OWL 2, and name-based UUIDs in RFC 9562.
 
@@ -221,7 +225,7 @@ What leaves the application: only the rows of the page asked for, and only decla
 
 Behaviour on native types may call the application through webhooks. The webhook contract reserves these fields: object ID, version, event ID, timestamp, token scope and principal. 5xx responses and transport failures are retried with backoff. Any 4xx is final and recorded.
 
-Open: whether the application may publish commands on its own types that a user can start from Sequeless (question 4). Without them, a user changes a Task only in the Task application.
+Open: whether the application may publish commands on its own types that a user can start from Sequeless (question 3). Without them, a user changes a Task only in the Task application.
 
 ### D15. Sequeless changes for version 1
 
@@ -247,7 +251,7 @@ There is no backlog to replay.
 
 ### D17. Repository and modules
 
-Repository: `sequeless-sync` (the name is open, question 5). Modules:
+Repository: `sequeless-sync` (the name is open, question 4). Modules:
 
 - `sync-api`: the declaration types and public types. No Spring.
 - `sync-core`: ontology generation, ID calculation, query execution over JPA. No Spring.
@@ -342,7 +346,7 @@ The first sync design (D1 to D17), the source provider document (its D18 and cor
 | Sync D10 Stale replay | Deferred with mirroring. |
 | Sync D11 Echo | Deferred with mirroring. |
 | Sync D12 Ordering | Deferred with mirroring. |
-| Sync D13 Refused actions | Deferred. Depends on question 4 (commands). |
+| Sync D13 Refused actions | Deferred. Depends on question 3 (commands). |
 | Sync D14 Outbound errors | Kept in D14 for webhooks. The rest deferred. |
 | Sync D15 Scale and adopters | Replaced by D20. |
 | Sync D16 Modules | Replaced by D17. No Temporal adapter. |
@@ -369,6 +373,7 @@ The first sync design (D1 to D17), the source provider document (its D18 and cor
 - **JSON-LD and Hydra as the full contract.** Ruled out before this document. A JSON-LD export stays an option.
 - **A join limit per application or per relationship.** One global setting (D10).
 - **A business-key bridge.** Not needed: every entity has an ID computed from its key (D5).
+- **Keys that change.** Key values are fixed once an entity exists (D5).
 - **Sequeless behaviour on application types** (D2).
 - **Pushing native values into the application** (the Project name into the Task service). It is mirroring in reverse.
 - **Fetching all application rows and filtering in Sequeless.**
@@ -404,7 +409,6 @@ The first sync design (D1 to D17), the source provider document (its D18 and cor
 ## Questions for a person
 
 1. Is `urn:uuid` the identity, so the JSON-LD `@id` changes from the URL? Or does `@id` stay the URL, with `urn:uuid` as a second name?
-2. Is "key parts must not change" acceptable as a contract rule, with a stable surrogate key as the way out?
-3. Should the administrator be able to override a type's availability mode and deadline, or only accept or refuse them as published?
-4. May an application publish commands on its own types that users start from Sequeless? Without them, Sequeless is read-only for application types.
-5. Is `sequeless-sync` still the right name, now that nothing is synced in version 1?
+2. Should the administrator be able to override a type's availability mode and deadline, or only accept or refuse them as published?
+3. May an application publish commands on its own types that users start from Sequeless? Without them, Sequeless is read-only for application types.
+4. Is `sequeless-sync` still the right name, now that nothing is synced in version 1?
