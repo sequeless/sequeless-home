@@ -31,6 +31,14 @@ The first draft ended with six questions. The answers, and where this document n
 5. **Behaviour when the service is down: configurable, declared in the registration handshake as part of the published ontology.** See sections 4 and 6.
 6. **Open standard, and the existing SPI.** See section 4. The short answer: OData is the open standard for this kind of query contract, SPARQL is the open standard for federated queries over RDF, and SHACL is the open standard for the shapes. Sequeless already has the SPI: the query ports (`BrowsePort`, `ReadPort`), with a contract testkit. A remote source is one more adapter of that SPI.
 
+### Second round (2026-12-13)
+
+- **Identity.** An entity's key can be composite, made of parts of its state, so the ID cannot be assumed to be a UUID that the service stores. Section 3 now derives the UUID from the composite key, and states what happens when a key part can change.
+- **Wire protocol: not OData.** The wire is the filter library's JSON form (section 1). OData stays in the comparison only.
+- **Value objects.** Section 3 explains flattening, with an example.
+- **Availability.** The mirroring contract (`mirrored-fallback`) is deferred. Its intent is recorded in `sequeless-mirroring-intent.md`, written in ASD-STE100 Simplified Technical English.
+- **Settings.** The join limit is one global Sequeless setting. It is not set per application or per relationship. A separate spec documents that change.
+
 ## Verified facts
 
 | Area | Fact | Source (origin/main) |
@@ -60,11 +68,12 @@ The first draft ended with six questions. The answers, and where this document n
 | Object IRI, validation | For SHACL validation, an object becomes the IRI `urn:uuid:<id>`. A reference becomes `urn:uuid:<target>`. | ontology `ShaclDataGraphBuilder.java:25-30,71,86` |
 | Object IRI, JSON-LD | The JSON-LD response uses the object's URL, `/objects/<type>/<id>`, as `@id`. | prototype `rest/jsonld/JsonLdDecorator.java:87` |
 | Shapes | SHACL shapes live in the ontology document and are checked by a `ShapeValidationPort` backed by Jena SHACL. | ontology `ShaclValidationPort.java:19-32` |
+| Object ID | Sequeless object identity is a UUID by design, not a key derived from the ontology, so that a reference needs no target type. | kernel `kernel-values/.../ObjectId.java:7-10` (commit `2a39eeb`) |
 | Value types | A property value is one of text, integer, decimal, boolean, date-time, date, reference or list. There is no structured value, so no value object. | kernel `kernel-values/.../Value.java:22-23` |
 
 ## 1. The wire format
 
-The filter language can serve as the wire format. Its JSON form already exists, through Jackson annotations. Section 4 now recommends a profile of OData 4.01 for the wire instead, because it is an open standard. This section stays as the fallback. A Task search could carry:
+Decided in review: the wire format is the filter language's JSON form, not OData. That form already exists, through Jackson annotations. A Task search could carry:
 
 ```json
 {
@@ -114,26 +123,59 @@ Decided in review: the contract requires each application to publish its ontolog
 
 ### The entity ID standard
 
+An entity has two identifiers. They do different jobs.
+
+- **The key** is what the application uses: one property, or several (a composite key). It can be made of parts of the entity's state, for example `(projectCode, taskNumber)`.
+- **The ID** is what Sequeless uses: one UUID. Sequeless needs it because its object identity is a UUID by design (`ObjectId.java:7-10`). A reference holds only a UUID, with no type beside it.
+
+The application never has to store the ID. The starter computes it from the key. A composite key therefore fits.
+
 | Part | Rule |
 |---|---|
-| ID value | A UUID. On the JSON wire, the lowercase canonical string. |
+| Key declaration | The application marks its key properties with a new annotation, for example `sq:keyPart`, each with its position (`sq:keyOrder 1`, `2`, ...). One part or many. |
+| Canonical key | The key parts in declared order, each written in a fixed text form (canonical lowercase UUID, ISO 8601 date, decimal without trailing zeros, and so on), joined with a separator that is escaped inside values. The spec of this form is part of the contract, so the starter and Sequeless compute the same text. |
+| ID value | A name-based UUID of the type IRI and the canonical key. This is the D5 calculation. External, not verified in repo: name-based UUIDs (versions 3 and 5) are defined in RFC 9562. On the JSON wire, the ID is the lowercase canonical string. |
 | Identity IRI | `urn:uuid:<id>`. This is already the form the SHACL validator gives every object and every reference (`ShaclDataGraphBuilder.java:71,86`). |
-| Locator | The HTTP URL `/objects/<type>/<id>` is where an object can be fetched. It is not its identity. Today the JSON-LD `@id` is the URL (`JsonLdDecorator.java:87`), so the two forms disagree. The standard must say which is identity. This document proposes `urn:uuid`, because it does not change when a type is renamed, an instance moves or a service changes address. |
-| Remote IDs | The service does not have to store a UUID. The starter derives it from the type IRI and the application's own key as a name-based UUID, which is the D5 calculation. Sequeless and the starter compute the same ID. External, not verified in repo: name-based UUIDs (versions 3 and 5) are defined in RFC 9562. |
-| Natural key | The entity's own key is declared with a new annotation, for example `sq:key`, so an operator can see which row an ID came from. It is not the identity. |
+| Key IRI (optional) | The application may also publish a readable IRI built from the key, for example `https://tasks.example.com/id/task/APOLLO/42`. It is a second name for the same entity, not the identity. |
+| Locator | The HTTP URL `/objects/<type>/<id>` is where an object can be fetched. It is not its identity. |
 | Type IRIs | Absolute IRIs in a namespace the application declares at registration. Sequeless refuses a namespace that overlaps the tenant's or another registration's. This also gives D4 its rule that a token is scoped to the application's own types. |
-| Shape of `sq:EntityShape` | The node is an IRI matching `^urn:uuid:[0-9a-f-]{36}$`, has exactly one type in the declaring application's namespace, and has at most one value for `sq:key`. |
+| Shape of `sq:EntityShape` | The node is an IRI matching `^urn:uuid:[0-9a-f-]{36}$`, has exactly one type in the declaring application's namespace, and has a value for every key part. |
 
-### Gaps this exposes
+**When a key part can change.** The ID is computed from the key, so a new key gives a new ID. To Sequeless that is a delete and a create: references to the old ID dangle, and a saved link stops working. Two ways to handle it:
 
-- **Value objects have no runtime form in Sequeless.** A value is text, number, boolean, date, reference or list (`Value.java:22-23`). There is no structured value. For a federated type this matters less, because the service evaluates `price.currency is 'EUR'` itself. But the query layer reads a dotted path as traversal across a relationship, and the browse port refuses traversal (`BrowsePort.java:72-79`). The field model needs a second kind of path segment, "into an embedded value", that a remote port may accept. For mirrored types, the kernel would need a structured value, or value objects must be flattened into properties.
-- **The ontology's `sq:` vocabulary has none of the new terms** (`sq:EntityShape`, `sq:ValueObject`, `sq:key`, `sq:heldBy`).
+1. **Key parts must not change.** The contract requires it, and the application refuses an update to a key part. This is the recommended rule.
+2. **The application keeps a surrogate.** If a key part must change, the application stores a key that does not change (a UUID column, or a sequence) and declares that as the key instead.
+
+A key that is the whole state of the entity (every property is a key part) is a value, not an entity. It should be modelled as a value object.
+
+**What "the JSON-LD `@id` changes" means.** Today, a JSON-LD response gives each object `@id` = its URL, for example `https://host/api/objects/task/0b6c…` (`JsonLdDecorator.java:87`). The SHACL validator names the same object `urn:uuid:0b6c…`. If the standard says identity is `urn:uuid`, then the JSON-LD response must say so too: `@id` becomes `urn:uuid:0b6c…`, and the URL moves to another field, for example `url`. A client that today reads `@id` to follow a link would have to read `url` instead. That is the change. The other choice keeps `@id` as the URL and accepts that one object has two names across Sequeless. Either way, the two must be linked in one documented place.
+
+### Value objects and flattening
+
+A value object is a group of values with no identity of its own, for example Money (`amount`, `currency`) on a Task's `price`.
+
+Sequeless cannot store a group today. A property value is one text, number, boolean, date, reference or list (`Value.java:22-23`). "Flattening" means storing each part of the group as its own property of the entity:
+
+| The application has | Flattened in Sequeless |
+|---|---|
+| `Task.price = Money(amount 120.00, currency EUR)` | `Task.priceAmount = 120.00`, `Task.priceCurrency = "EUR"` |
+| `Task.site = Address(street, city, postcode)` | `Task.siteStreet`, `Task.siteCity`, `Task.sitePostcode` |
+
+What flattening loses:
+
+- **The grouping.** Sequeless no longer knows that `priceAmount` and `priceCurrency` belong together. A rule such as "amount is valid only with a currency" must be written as a shape on the entity.
+- **Absent versus empty.** `price` absent and `price` with both parts empty look the same.
+- **Lists of value objects.** A Task with several Addresses cannot be flattened into fixed properties. It needs a structured value in the kernel, or the value objects become entities.
+
+For federated types this matters less: the service evaluates `price.currency is 'EUR'` itself. But the query layer reads a dotted path as a traversal across a relationship, and the browse port refuses traversal (`BrowsePort.java:72-79`). The field model needs a second kind of path segment, "into a value object", that a remote port may accept. For mirrored types, the choice is open: flatten, or add a structured value to the kernel.
+
+The `sq:` vocabulary has none of the new terms (`sq:EntityShape`, `sq:ValueObject`, `sq:keyPart`, `sq:keyOrder`, `sq:heldBy`).
 
 ### The relation in the test case
 
 The test case has the reference on the remote side: each Task holds the ID of its Project. That is the easy direction.
 
-- The service's ontology declares `Task.project` as an object property whose range is Sequeless's `Project` class. The join key is the property value: a `urn:uuid` IRI in RDF, a UUID string on the wire.
+- The service's ontology declares `Task.project` as an object property whose range is Sequeless's `Project` class. The join key is the property value: a `urn:uuid` IRI in RDF, a UUID string on the wire. If the service stores the Project's key rather than its ID, the starter computes the ID from that key (section 3).
 - The service owns the relation, because it stores the key. Sequeless validates at registration that the range class exists, and records that the registration depends on it. A later change to `Project` that removes the class marks the registration stale (D3).
 - The ontology marks `Task` as held by a remote source, for example `sq:heldBy <registration>`.
 
@@ -151,7 +193,7 @@ Some of these terms exist already. `sq:filterable`, `sq:sortable`, `sq:searchabl
 |---|---|---|---|
 | Filterable, sortable, searchable, facetable | property | exists | The same four flags the query layer uses (`Capabilities.java:38`). |
 | Operators allowed | property | new, for example `sq:allowedOperator sq:eq` | Mirrors `FieldDefinition.permittedOperators`. Lets the planner refuse rather than send. |
-| Natural key | property | new, `sq:key` (section 3) | Operator support; not identity. |
+| Key parts and their order | property | new, `sq:keyPart`, `sq:keyOrder` (section 3) | To compute the ID. |
 | Unique tie-break sort key | type | new | Stable pages need a total order, as the native port guarantees. |
 | Largest page size | type | new | So Sequeless never asks for more. |
 | Largest `is in` list, largest filter | type | new | So Sequeless splits or refuses (section 5). |
@@ -159,9 +201,11 @@ Some of these terms exist already. `sq:filterable`, `sq:sortable`, `sq:searchabl
 | Paging: offset, cursor or both | type | new | Cursor paging makes the split plan cheaper. |
 | Suggested deadline | type | new | A default for the latency budget (section 6). |
 | Availability mode | type | new, for example `sq:availability` | What Sequeless does when the service is down (section 6). |
+
+The join limit is not in this table. It is one global Sequeless setting (section 5).
 | Auth scheme and token scope | registration | handshake, not ontology | Secrets stay out of the ontology text (D4). |
 
-The application proposes these values. The tenant administrator approves them with the registration (D2), and may override the deadline, the join limit and the availability mode on the Sequeless side. An override survives re-registration unless the application's new values make it impossible, for example a smaller `is in` limit.
+The application proposes these values. The tenant administrator approves them with the registration (D2), and may override the deadline and the availability mode on the Sequeless side.
 
 ### Open standards, and the SPI Sequeless already has
 
@@ -171,7 +215,7 @@ There is no single open standard that covers the whole contract: an ontology, a 
 |---|---|---|
 | Types and relations | OWL and RDF (W3C). | Already used. The application's ontology is OWL in Turtle. |
 | Shapes, including the entity ID shape | SHACL (W3C). | Already used: shapes live in the ontology and Jena SHACL checks them (`ShaclValidationPort.java:19-32`). |
-| The query protocol | OData 4.01 (OASIS; also published as ISO/IEC 20802). External. | The closest match. `$filter`, `$orderby`, `$top`, `$skip`, `$count`, `$search`, server-driven paging, `in` lists, and aggregation (`$apply=groupby`) for facets. Its Capabilities vocabulary (filter, sort and count restrictions per property) is the same idea as the table above. A query can be sent in a request body, which a 1,000-ID list needs. External. Java server libraries exist for JPA (Apache Olingo). External. |
+| The query protocol | OData 4.01 (OASIS; also published as ISO/IEC 20802). External. | Not chosen (review decision). The closest match. `$filter`, `$orderby`, `$top`, `$skip`, `$count`, `$search`, server-driven paging, `in` lists, and aggregation (`$apply=groupby`) for facets. Its Capabilities vocabulary (filter, sort and count restrictions per property) is the same idea as the table above. A query can be sent in a request body, which a 1,000-ID list needs. External. Java server libraries exist for JPA (Apache Olingo). External. |
 | Joins across sources | SPARQL 1.1 Federated Query (W3C), the `SERVICE` keyword. External. | The right standard in theory, since Sequeless thinks in RDF. In practice it means every application serves a SPARQL endpoint over its JPA data, through a mapping such as R2RML (W3C) and a virtualising engine. External. ADR 0001 already ruled out a SPARQL endpoint in the Sequeless app itself (`0001-one-body-for-json-and-json-ld.md:16`). Asking every adopter for one is heavier still. |
 | Documentation of the endpoint | OpenAPI. External. | Describes the endpoint. Has no filter grammar or capability flags, so it cannot be the contract. |
 
@@ -186,22 +230,7 @@ The other systems compared in the first draft are not open standards but show th
 - **Routing.** Today exactly one implementation is wired (`BrowsePort.java:10-13`). Federation needs a routing port that sends each type to its source. The routing port and the join planner form the federation layer (section 2).
 - **The contract testkit.** A remote adapter can pass most of `BrowseContract` against a test service. Some clauses need a capability switch: a source that declares no facets, or estimated totals, cannot meet the clauses that assume them.
 
-**Recommendation.** Keep the description in the open standards Sequeless already uses: OWL for types, SHACL for shapes, `sq:` annotations for capabilities. For the query protocol on the wire, use a profile of OData 4.01: the subset that maps one to one onto `BrowseQuery`. Then the starter can build on an existing OData library, and an OData service that also publishes an ontology can register. Keep the filter library's JSON form (section 1) as the fallback if a spike finds the mapping lossy. Do not require SPARQL from adopters.
-
-The profile, as far as it can be checked without the specification (external):
-
-| `BrowseQuery` | OData 4.01 |
-|---|---|
-| `is`, `is not`, ordering comparisons | `eq`, `ne`, `gt`, `ge`, `lt`, `le` |
-| `contains`, `starts with` | `contains()`, `startswith()` |
-| `is in` | `in (...)` |
-| `exists`, `does not exist` | `ne null`, `eq null` |
-| `and`, `or` | `and`, `or` |
-| text | `$search` |
-| sorts | `$orderby` |
-| page | `$top` and `$skip`, or server-driven paging |
-| total | `$count=true` |
-| facets | `$apply=groupby((path), aggregate($count as count))` |
+**Decision.** The description stays in the open standards Sequeless already uses: OWL for types, SHACL for shapes, `sq:` annotations for capabilities. The query protocol on the wire is Sequeless's own: the filter library's JSON form (section 1), with paging, sorting, text and facets beside it. OData was considered and not chosen. SPARQL is not required from adopters.
 
 ## 5. Query plans for the test case
 
@@ -226,16 +255,12 @@ Cost per page: one remote call and two native queries. Step 4 should be one brow
 - The service's largest `is in` list.
 - The page size: the smaller of the native cap and the service's cap.
 
-**The join limit is configurable, and can be removed.** Decided in review. Today it is a constant (`PathResolver.java:36`). Proposal:
-
-- A Sequeless setting, default 1,000, for example `sequeless.query.join.max-targets`. The name is illustrative.
-- The tenant administrator can override it per relationship, at registration or later.
-- The value `none` removes it.
+**The join limit is one global Sequeless setting.** Decided in review. Today it is a constant (`PathResolver.java:36`). The fix makes it a setting of the Sequeless instance, default 1,000, which can be raised or removed. It is not set per application, per registration or per relationship, and a registered application cannot change it. A separate spec on `sequeless-home` documents the change.
 
 Raising or removing the limit has consequences that the design must carry:
 
 - **Reading the IDs.** The native port returns at most 500 objects per page (`Page.java:25`), and the resolver reads at most two pages (`PathResolver.java:94-105`). A higher limit needs a loop, and offset paging over a large set gets slower page by page. A query that returns IDs only, with keyset paging, is the better tool.
-- **Sending the IDs.** Above the service's own `is in` limit, the single call becomes the split plan below. So removing the limit means building the split plan. The two limits do different jobs: the service's limit is a fact about the service; the join limit is a policy about cost.
+- **Sending the IDs.** Above the service's own `is in` limit, the single call becomes the split plan below. So raising the limit past a service's `is in` limit means building the split plan. The two limits do different jobs: the service's limit is a fact about the service, declared in its ontology; the join limit is Sequeless's policy about cost, set once for the instance.
 - **Size.** A UUID is 36 characters as text, so 1,000 IDs is about 36 kB per call, and 100,000 IDs is about 3.6 MB. This is a calculation, not a measurement.
 - **The last stop.** With no join limit, a filter that is too broad ends at the request deadline (section 6) instead of a refusal. The user should see the two differently: "narrow the filter" against "the search took too long".
 
@@ -256,10 +281,10 @@ Two other options were considered and rejected:
 - **Paging.** One remote call per page in plans A and B. With the split plan, deep pages get expensive under offset paging. The contract should offer cursor paging.
 - **Total counts.** The service gives the total. With the split plan the totals add. If the service only estimates, the UI must say so.
 - **Facets.** Facets over Task properties come from the service. A facet across both sources is not offered.
-- **The service is down.** What happens is configurable per type, declared in the application's ontology and approved at registration (review answer 5). Proposed modes:
+- **The service is down.** What happens is configurable per type, declared in the application's ontology and approved at registration (review answer 5). Modes for v1:
   - `live` (default): a browse whose root type is remote fails with a typed "source unavailable" error, never an empty list. A native list that expands a remote relationship returns its own rows, with the remote part marked unavailable.
   - `live-or-cached`: Sequeless serves pages it has read before, marked with their age. The cache is keyed by principal and query, and holds only what was asked for, so it is never complete.
-  - `mirrored-fallback`: Sequeless also keeps a mirror through the baseline sync path, and reads from it when the service is down, marked stale. This costs the whole sync machinery (D6, D7) for that type. It is the hybrid at the level of one type.
+  A third mode, `mirrored-fallback`, keeps a copy through the sync path and reads it when the service is down. It is deferred. Its intent is in `sequeless-mirroring-intent.md`.
   Retrying a read once is enough in every mode. A circuit breaker per registration stops a dead service from holding every request.
 - **Latency.** Each page waits for the service. The native steps add two queries. Configurable (review answer 4): the application suggests a deadline per type in its ontology, the administrator can override it, and a Sequeless setting caps the whole request. Defaults are not chosen yet.
 - **Load.** Every user search becomes a query on the service. The service must index what it declares filterable and sortable. Sequeless should not cache results across principals (section 8).
@@ -289,15 +314,15 @@ Mirrored types keep the baseline unchanged. For a type marked as held by a servi
 | D1 Sequeless changes | Client-supplied IDs are not needed. The stale flag is still needed. The webhook still needs an object ID and a version, now the service's ID and ETag. The reserved principal field matters more: it is also sent on queries. New: the federation layer (a routing port and the join planner), a remote `BrowsePort` and `ReadPort` adapter, and the new `sq:` terms of sections 3 and 4. |
 | D2 Registration | Still pull-based. The ontology now also carries the entity shapes, the capabilities, the deadline and the availability mode. The administrator approves them and may override some. The merge checks every cross-source range and every entity shape, refuses behaviour on remote types, and must not prepare indexes for remote types (`IndexPreparationPort` prepares them per root class). |
 | D3 Startup check | The fingerprint covers the capability annotations as well. On a mismatch, queries on the type are refused, instead of sync pausing. There is no backlog to replay. |
-| D5 Object IDs | Not needed for storage. The ID standard (section 3) requires a UUID for every entity, so the D5 calculation becomes part of the contract: a name-based UUID from type IRI and key. The re-creation counter is not needed, because Sequeless keeps no soft-deleted copy of a remote object. |
-| D6 Architecture, D7 Change capture | No outbox, no per-object workflow, no entity listeners, unless the type's availability mode is `mirrored-fallback`. This is the largest saving. |
+| D5 Object IDs | Not needed for storage. The ID standard (section 3) requires a UUID for every entity, so the D5 calculation becomes part of the contract: a name-based UUID from the type IRI and the canonical, possibly composite, key. The re-creation counter is not needed, because Sequeless keeps no soft-deleted copy of a remote object. |
+| D6 Architecture, D7 Change capture | No outbox, no per-object workflow, no entity listeners. This is the largest saving. The deferred `mirrored-fallback` mode would bring them back for one type. |
 | D8 Deletes | Not applicable. |
 | D9 Version, D10 Stale replay | No replication version. The version is the service's own, used only for optimistic checks on actions. |
 | D11 Echo, D12 Ordering | Not applicable. |
 | D13 Refused actions | Simpler. A transition on a remote type is a command to the service. A refusal is the outcome: there is no Sequeless state to undo. |
 | D14 Outbound errors | Applies to actions only. Reads retry once at most, within the request budget. |
 | D15 Scale | Nothing is copied. Scale becomes query load on the service. |
-| D16 Modules | The starter gains a query endpoint (the OData profile, section 4) and publishes the extended ontology. The Temporal adapter is needed only for `mirrored-fallback` types. |
+| D16 Modules | The starter gains a query endpoint (the filter JSON contract, section 1) and publishes the extended ontology. The Temporal adapter is not needed for federated types. |
 
 ## 10. A rule for choosing
 
@@ -306,7 +331,7 @@ Apply per type. **Mirror** the type when any of these hold:
 1. Sequeless runs behaviour on it: states, transitions, triggers, timers, rollups or knowledge deduction. Federated types do not support behaviour.
 2. Objects stored in Sequeless refer to it and need the reference checked on write.
 3. Users need it sorted or filtered by a property of a type held elsewhere, and the join limit or its cost is not acceptable.
-4. It must be fully readable while its application is down. `mirrored-fallback` gives this, at the cost of the sync path.
+4. It must be fully readable while its application is down.
 5. It is small (thousands of rows, not millions) and joined often. Copying it is cheaper than calling for it.
 
 **Federate** the type only when none of those hold, and the application owns its lifecycle. Typical cases are large or fast-changing types owned by another team, which Sequeless browses, shows and sends actions to.
@@ -317,28 +342,25 @@ In the test case, Projects stay native and Tasks can be federated.
 
 - **F1.** Mirroring stays the default. Federation is an opt-in per type.
 - **F2.** Federated types carry no Sequeless behaviour. The ontology merge refuses it.
-- **F3.** Every application publishes its ontology: entity classes, value-object classes, SHACL shapes, and the `sq:` capability, deadline and availability annotations. The administrator approves it at registration and may override the deadline, the join limit and the availability mode.
-- **F4.** An entity's identity is `urn:uuid:<uuid>`. Its URL is a locator. A remote entity's UUID is name-based, from its type IRI and its key.
-- **F5.** The wire protocol is a profile of OData 4.01 that maps one to one onto `BrowseQuery`. The filter library's JSON form is the fallback if a spike finds the mapping lossy.
+- **F3.** Every application publishes its ontology: entity classes, value-object classes, SHACL shapes, key parts, and the `sq:` capability, deadline and availability annotations. The administrator approves it at registration and may override the deadline and the availability mode.
+- **F4.** An entity's identity is `urn:uuid:<uuid>`, where the UUID is name-based, from the type IRI and the canonical key. The key may be composite. Key parts must not change. The URL is a locator.
+- **F5.** The wire protocol is Sequeless's own: the filter library's JSON form. Not OData.
 - **F6.** A remote source is an adapter of the existing query SPI (`BrowsePort`, `ReadPort`), tested with the query testkit. A routing port and the join planner, generalised from the prototype's `PathResolver`, form the federation layer. The port contract does not change.
 - **F7.** v1 supports one hop, from a remote type to a native one, through a reference that holds a Sequeless ID.
-- **F8.** The join limit is a setting, default 1,000, overridable per relationship, removable. Between the service's `is in` limit and the join limit, the planner splits the call. Above the join limit, it refuses.
+- **F8.** The join limit is one global Sequeless setting, default 1,000, which can be raised or removed. Between a service's `is in` limit and the join limit, the planner splits the call. Above the join limit, it refuses.
 - **F9.** A sort on a property of another source is refused.
-- **F10.** Availability is per type: `live` (default), `live-or-cached` or `mirrored-fallback`. An unavailable source never gives an empty result.
+- **F10.** Availability is per type: `live` (default) or `live-or-cached`. An unavailable source never gives an empty result. `mirrored-fallback` is deferred; its intent is recorded.
 
 ## Unverified
 
 - Whether the native browse can filter on `id is in [...]`. Step 4 of plan A assumes it. Not checked.
 - Whether `filter-core` can be used from a Spring Boot 4 starter without conflicts. Its annotations show Jackson and Lombok. Its full dependency set was not checked.
 - Whether the Jackson form of `FilterNode` round-trips every operator value without loss. The DSL round-trip is documented (`FilterSerializer`); the JSON round-trip was not checked.
-- Everything said about OData, SPARQL Federated Query, R2RML, Apache Olingo, RFC 9562, OpenAPI, GraphQL federation, PostgreSQL FDW, Trino and Calcite is external. In particular: that OData 4.01 supports `in`, a query in the request body, and `$apply` aggregation, and that the profile table in section 4 is exact.
-- Whether `$apply=groupby` can express Sequeless's facet rule, which counts each facet with that facet's own condition removed. Sequeless can send one grouped query per facet with the filter adjusted, which costs one call per facet.
+- Everything said about OData, SPARQL Federated Query, R2RML, Apache Olingo, RFC 9562, OpenAPI, GraphQL federation, PostgreSQL FDW, Trino and Calcite is external.
 - Latency, load and request sizes. Nothing is measured.
 
 ## Questions for a person
 
-1. Is `urn:uuid:<id>` the identity, with the URL as a locator? If yes, the JSON-LD `@id` changes from the URL.
-2. The wire protocol: the OData profile, which is open and has libraries, or the filter library's JSON form, which needs no translation but is Sequeless's own?
-3. Value objects in mirrored types: add a structured value to the kernel, or flatten value objects into properties?
-4. Is `mirrored-fallback` needed in v1, or are `live` and `live-or-cached` enough to start?
-5. May an application's new ontology lower a setting the administrator raised (for example a smaller `is in` limit), or does that mark the registration stale for re-approval?
+1. Identity: is `urn:uuid` the identity, which changes the JSON-LD `@id` from the URL to `urn:uuid` and moves the URL to another field? Or does `@id` stay the URL, with `urn:uuid` documented as a second name?
+2. Value objects in mirrored types: flatten them, or add a structured value to the kernel? Lists of value objects need the second.
+3. Is "key parts must not change" acceptable as a contract rule, with a surrogate key as the way out?
