@@ -74,6 +74,10 @@ _Avoid_: Store Command side, write model, EAD
 The entry point, the ApiDocumentation and the Discovery link together.
 _Avoid_: discovery endpoint, API root
 
+**Operation**:
+One hydra:Operation that an ApiDocumentation lists, named by its api:name, with the method and the expected and returned classes.
+_Avoid_: endpoint, resource
+
 **Type descriptor**:
 The description of one object type the API serves: its properties and flags, and its state machine with guards, guard messages and Side effects. It is the Schema and the Behaviour of one type in one response.
 _Avoid_: type metadata, meta-model
