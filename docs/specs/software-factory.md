@@ -11,6 +11,13 @@
 | sequeless-build | `0e70307` |
 | sequeless-prototype | `faa621a` |
 | sequeless-store | `9857a64` |
+| sequeless-kernel | `9e195d5` |
+| sequeless-filter | `fdb71fe` |
+| sequeless-ontology | `c841a06` |
+| sequeless-expression | `c9e3871` |
+| sequeless-query | `cd98452` |
+| sequeless-automation | `d9592e7` |
+| sequeless-knowledge | `c708a4b` |
 
 ## Goal
 
@@ -19,18 +26,21 @@ Make a system of agents that changes an issue into a reviewed pull request (PR).
 When the work is complete, these conditions are true:
 
 1. The owner adds a label to an issue from a listed author, and a draft spec PR opens.
-2. The owner signs the spec, and one draft PR opens in each repository that the spec names.
+2. The owner signs the spec, and one draft PR opens for each ticket when its blockers are closed.
 3. No agent output starts a build, changes a protected file or publishes a release without the necessary approval.
 4. Each PR shows its evidence on one page.
 5. The owner can stop all new runs with one switch.
+6. The system asks the owner to act only for an approval. For other decisions, it continues and the owner can object.
 
 ## Terms
 
-The terms come from the `software-factory` skill that `skills-lock.json` pins.
+The terms come from the `software-factory` and `to-tickets` skills that `skills-lock.json` pins.
 
 | Term | Meaning in this specification |
 |---|---|
 | Task | A kind of work that the factory does, such as `build` or `review`. |
+| Ticket | One part of a spec that gives one result and fits in one run and one PR. |
+| Blocker | A condition that must be true before a ticket can start. |
 | Run | One execution of a task on one runner. This is not the Run of the system glossary, which is the outcome of a fired transition. |
 | Runner | The disposable container that a run uses. |
 | Orchestrator | The program that receives triggers, starts runs and records their state. |
@@ -97,19 +107,19 @@ flowchart LR
 
 ### Tasks
 
-| Question | `draft-spec` | `build` | `question-check` | `review` |
-|---|---|---|---|---|
-| What triggers it? | The owner adds the label `write-spec` to an issue from a listed author | A signed spec PR, an answer from the owner, or a failed gate | A `build` run ends with a question | The gates pass on a factory PR |
-| What does it do? | Writes a spec and acceptance files | Writes code in one repository | Looks for the answer in the spec and the code | Compares the diff with the spec |
-| What is next? | The owner signs the spec | The gates, or `question-check` | A new `build` run, or a question to the owner | The verdict page |
-| Where does a person enter? | The spec PR | The questions on the spec PR | The questions on the spec PR | The factory PR |
-| What prevents duplicate work? | One open spec PR for each issue | One run for each spec SHA, repository and attempt | One check for each question | One review for each head SHA |
+| Question | `draft-spec` | `build` | `question-check` | `replan` | `review` |
+|---|---|---|---|---|---|
+| What triggers it? | The owner adds the label `write-spec` to an issue from a listed author | A ticket with no open blockers, an answer, an objection, or a failed gate | A `build` run ends with a question | A `build` run reports that its ticket is too large or incorrect | The gates pass on a factory PR |
+| What does it do? | Writes a spec, acceptance files and tickets | Writes code for one ticket | Looks for the answer in the spec and the code | Writes a new ticket list | Compares the diff with the spec |
+| What is next? | The owner signs the spec | The gates, `question-check` or `replan` | A new `build` run, or an approval from the owner | The orchestrator compares the list with D33 | The verdict page |
+| Where does a person enter? | The spec PR | The questions on the spec PR | The questions on the spec PR | The spec PR, only when D33 requires it | The factory PR |
+| What prevents duplicate work? | One open spec PR for each issue | One run for each spec SHA, ticket and attempt | One check for each question | One active run for each spec | One review for each head SHA |
 
 ## Decisions
 
 ### Trigger and trust
 
-- **D1.** The signature of the owner is the only signal that starts a build. A label, a comment or a merge does not start one.
+- **D1.** Only a signed spec permits builds. A label, a comment or a merge cannot give this permission. After the signature, the orchestrator selects when each ticket starts.
 - **D2.** A build starts when a spec PR is not a draft and all its commits have the key of the owner. Thus, the owner can discuss an unsigned draft safely.
 - **D3.** The orchestrator runs `git verify-commit` with an allowed-signers file that contains only the public key of the owner. The GitHub "Verified" label is not sufficient. GitHub also shows it for other persons and for commits made on its website.
 - **D4.** A run uses the verified commit SHA of the PR head. It does not use the branch name or `main`. A rebase merge on GitHub makes new commits, and these do not keep the signature.
@@ -121,7 +131,7 @@ flowchart LR
 
 - **D8.** Cloud Run receives the webhooks and Pub/Sub keeps them. The instance pulls from Pub/Sub, so it has no public port.
 - **D9.** The receiver compares the `X-Hub-Signature-256` header with the body and replies immediately. It uses `X-GitHub-Delivery` to ignore duplicates. GitHub does not send a failed delivery again, so the orchestrator looks for missed events each hour.
-- **D10.** A run never waits for a person. When a run has a question, it ends. The answer starts a new run, which reads the spec, the branch and the answers from GitHub. No session file stays on a runner.
+- **D10.** A run never waits for a person. When a run has a question, it ends. An answer or a recommendation (D36) starts a new run, which reads the spec, the branch and the answers from GitHub. No session file stays on a runner.
 - **D11.** The orchestrator uses ports and adapters, as `docs/agents/design-preferences.md` says. The ports are the git host, the event queue, the run store, the runner and the agent. Claude Code and opencode are two adapters of the agent port.
 - **D12.** SQLite on a persistent disk is the run store. One orchestrator writes to it, so a database server is not necessary.
 
@@ -170,6 +180,24 @@ flowchart TD
     copy --> run[Start draft-spec]
 ```
 
+### Planning
+
+- **D29.** The plan is a ticket list in the spec. The signature of the owner approves the spec and the plan together. A spec with one ticket does not need a list.
+- **D30.** A ticket gives one result that a check can show, through all the necessary layers. Work that makes a later ticket easier comes first. These are the rules of the `to-tickets` skill.
+- **D31.** The orchestrator schedules the tickets with fixed rules. An agent does not schedule them.
+- **D32.** Two tickets run in parallel only when no blocker connects them and they name different modules. If two diffs change the same file, the second ticket builds again after the first merge.
+- **D33.** A new ticket list needs no new signature when five items stay the same or become smaller. These are the repositories, the acceptance files, the `protected` paths, the risk with the door, and the number of releases.
+- **D34.** If a ticket stops, only the tickets that it blocks wait. A new signed commit replaces the plan and ends the active runs of the spec. Merged tickets stay complete.
+
+### Decisions by the owner
+
+- **D35.** Each decision has one of three classes: automatic, objection or approval. `policy/decision-classes.yaml` gives the class of each type. A type that is not in the file is an approval.
+- **D36.** For an objection, the system continues with its recommendation and asks the owner why it must not. The owner can object until the merge.
+- **D37.** For an approval, the ticket waits. Silence never approves it.
+- **D38.** The agent proposes the type of a question. If the models in `question-check` select different types, the orchestrator uses the stricter class.
+- **D39.** Each question shows the strongest reason against the recommendation. In a random 1 of 10 questions, the system hides the recommendation until the owner answers.
+- **D40.** The orchestrator keeps the reason for each objection. If the owner gives the same reason two times, it proposes a rule in a comment. The owner adds the rule.
+
 If the owner does not agree with a decision, change this section before the work starts.
 
 ## From issue to merge
@@ -187,23 +215,30 @@ sequenceDiagram
         G->>F: Event
         F->>F: Verify label and issue author
         F->>R: Start draft-spec
-        R-->>F: Spec and acceptance files
+        R-->>F: Spec, acceptance files and tickets
         F->>G: Open draft spec PR
         O->>G: Push one signed commit and mark ready
     end
 
     rect rgba(128, 128, 128, 0.12)
-        Note over O,R: Build in each repository
+        Note over O,R: Build each ticket
         G->>F: Event
         F->>F: Verify key, scope and limits
+        F->>F: Select tickets with no open blockers
         F->>R: Start build
         opt The spec is not clear
             R-->>F: Question, and the run ends
             F->>R: Start question-check
-            R-->>F: No agreed answer
-            F->>G: Comment on the spec PR
-            O->>G: Answer
-            G->>F: Event
+            R-->>F: Answers and their sources
+            alt Automatic
+                F->>F: Record the assumption
+            else Objection
+                F->>G: Ask why not, and continue
+            else Approval
+                F->>G: Ask, and wait
+                O->>G: Answer
+                G->>F: Event
+            end
             F->>R: Start a new build run
         end
         R-->>F: Patch and change record
@@ -221,23 +256,24 @@ sequenceDiagram
     end
 ```
 
-### States of a build
+### States of a ticket
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Queued: signed spec
+    [*] --> Blocked: signed spec
+    Blocked --> Queued: no open blockers
     Queued --> Building
     Building --> Checking: patch
     Building --> QuestionCheck: question
-    QuestionCheck --> Queued: agreed answer
-    QuestionCheck --> Waiting: no agreed answer
+    QuestionCheck --> Queued: automatic or objection
+    QuestionCheck --> Waiting: approval
     Waiting --> Queued: owner answers
     Checking --> Reviewing: gates pass
     Checking --> Queued: gate fails
     Reviewing --> Ready: no findings
     Reviewing --> Queued: findings
     Ready --> Merged: approval
-    Ready --> Queued: owner asks for a change
+    Ready --> Queued: owner objects
     Building --> Stopped: limit or stop switch
     Checking --> Stopped: attempt limit
     Reviewing --> Stopped: attempt limit
@@ -245,7 +281,7 @@ stateDiagram-v2
     Merged --> [*]
 ```
 
-No run is active in the states Waiting, Ready and Stopped.
+No run is active in the states Blocked, Waiting, Ready and Stopped. An objection during Building, Checking or Reviewing ends the active run and moves the ticket to Queued.
 
 ### Limits
 
@@ -254,9 +290,12 @@ These values are the first configuration. They are estimates. Change them after 
 | Limit | Value |
 |---|---|
 | Open factory PRs | 3 |
+| Active runs | 2 |
+| Tickets for each spec | 8 |
 | Attempts for each build | 3 |
 | Time for each run | 60 minutes |
-| Questions to the owner for each spec | 5, in one comment when possible |
+| Approvals for each spec after the signature | 5 |
+| Time before an automatic merge when an objection is possible | 24 hours |
 | Cost for each day | The owner sets it before phase 2 |
 
 ## Contracts
@@ -272,9 +311,23 @@ factory:
   risk: medium
   rollback: "Revert the PR. The property is off by default."
   protected: [store-core/src/main/java/org/sequeless/store/core/api]
+  releases: 0
+  tickets:
+    - id: T1
+      repository: sequeless-store
+      modules: [store-core]
+      delivers: "The limit has one property and one default."
+      blocked_by: []
+    - id: T2
+      repository: sequeless-store
+      modules: [store-postgres-jsonb-adapter]
+      delivers: "The adapter rejects a write above the limit."
+      blocked_by: [T1.merged]
 ```
 
 - `repositories` names only repositories on the allow list of the orchestrator.
+- `releases` is the number of release PRs that the owner must merge to complete the spec.
+- `tickets` is the plan. The "Plan" section gives its rules.
 - Acceptance files are in `docs/specs/<spec-name>/acceptance/`. The signed commit contains them.
 - A UI spec has a Playwright script and approved screenshots from a prototype with fixed test data.
 - A REST spec has an OpenAPI file. A Java spec has the public types, or tests against them.
@@ -290,16 +343,130 @@ Each `build` run returns a change record. It is not a file in the target reposit
 | `blast_radius` | The modules, tables and users that a failure can affect |
 | `property` | The configuration property that controls the new behaviour, and its default |
 | `rollback` | The exact steps |
-| `assumptions` | Each question that `question-check` answered, with its file and line |
+| `assumptions` | Each automatic answer with its file and line, and each recommendation with no objection |
 
 The orchestrator calculates the door and the risk again from the diff. If its result is higher, the run stops and the owner decides.
+
+## Plan
+
+### Blockers
+
+| Blocker | It is closed when |
+|---|---|
+| `T1.merged` | The PR of T1 is on `main`. |
+| `T1.released` | The registry has the artifact that contains T1. |
+| `manual: <text>` | The owner did the step and ticked its box. Examples are a new secret, a setting or an account. |
+
+The orchestrator rejects a plan that has a circle, an unknown ticket, or a ticket for a repository that is not in `repositories`.
+
+### Order of the repositories
+
+This diagram comes from the compile dependencies in the POMs. It does not show a dependency that another path already includes.
+
+```mermaid
+flowchart LR
+    kernel --> ontology
+    filter --> ontology
+    kernel --> expression
+    ontology --> query
+    ontology --> store
+    expression --> store
+    ontology --> automation
+    expression --> automation
+    query --> knowledge
+    query --> bom[sequeless-bom]
+    store --> bom
+    automation --> bom
+    bom --> prototype
+```
+
+- A library names a fixed released version of each library that it uses. Thus, a ticket in a consumer needs `released`, not `merged`.
+- The prototype imports `sequeless-bom`. Thus, a change in a library gets to the prototype after two releases: the library and the BOM.
+- sequeless-store uses sequeless-ontology to compile. sequeless-ontology uses a released sequeless-store in its tests. A change to the two can need an additional release.
+- Only the owner merges a release PR. Each `released` blocker is one more step for the owner, so a good plan has few of them.
+
+### Example
+
+This example adds a type to the kernel and uses it in the store and the prototype.
+
+```mermaid
+flowchart LR
+    t1[T1 kernel<br/>Add the type] --> rel1{{Owner merges<br/>kernel release}}
+    rel1 --> t2[T2 store-core<br/>Use the type]
+    t2 --> t3[T3 store-postgres<br/>Add the column]
+    t2 --> t4[T4 store-testkit<br/>Add the test data]
+    t3 --> rel2{{Owner merges<br/>store and BOM releases}}
+    t4 --> rel2
+    rel2 --> t5[T5 prototype<br/>Show the value]
+```
+
+T3 and T4 run in parallel, because they name different modules and no blocker connects them.
+
+### Test before a release
+
+A release cannot be undone. Thus, the orchestrator tests a consumer before it asks for the release:
+
+1. It builds the branch of T1 and puts the artifact in the Maven repository of the next run (D16).
+2. It starts an early build of T2 with that artifact.
+3. If the early build fails because of T1, T1 gets a new `build` run.
+4. If the early build passes, the orchestrator tells the owner that the release is ready.
+5. After the release, T2 builds again with the released version. Only this result can become a PR that is ready to merge.
+
+### Parallel work in one repository
+
+- Only one open ticket in a repository can add a Flyway migration. Two tickets can select the same version number.
+- A ticket that changes the root POM or a shared configuration file runs alone in its repository.
+
+## Decisions and objections
+
+| Class | What the system does | First types |
+|---|---|---|
+| Automatic | Decides and records it | Ticket split and order that agree with D33. Parallel work. Preparation in permitted files. A question with the same answer and source from two models. |
+| Objection | Continues and asks why not | Choice between designs. Default value. New two-way API field. Small dependency. |
+| Approval | Waits | Signed spec. One-way change. Release. Security. Data deletion. Cost. More scope. Change of a class or a trust level. |
+
+### Format of a question
+
+The orchestrator puts the questions for one spec in one comment on the spec PR.
+
+```markdown
+**Q3 (objection). Where does the new limit come from?**
+
+Recommended: a configuration property with the default 1000.
+Reason: this agrees with `docs/agents/design-preferences.md`.
+Strongest reason against it: operators must know the value.
+
+The work continues with this recommendation. Why must it not?
+
+- [ ] It must be a constant.
+- [ ] It must be different for each tenant.
+- [ ] The default is incorrect. Reply with a value.
+- [ ] Stop. I want to discuss it.
+
+For a different reason, reply `Q3: <text>`.
+```
+
+- A ticked box is an edit of the comment. The orchestrator accepts it only when the owner made the edit and only the boxes changed. It restores the comment after a different edit.
+- The text of a free reply goes to the next `build` run. It cannot make the scope larger (D6).
+- "Stop" moves the ticket to Waiting.
+- The verdict page lists each recommendation that the system used, and shows if the owner replied.
+
+### How a class changes
+
+- An automatic decision that the owner rejects moves its type to objection immediately.
+- An objection type can move to automatic after 20 answers with a hidden recommendation, all equal to the recommendation. The owner approves the move with a signed commit.
+- No reply is not an answer. It does not count as a sample.
+- The types in the approval class do not move.
+
+With 1 hidden recommendation in 10 questions, 20 samples need approximately 200 questions of one type. Thus, moves are rare. The owner can increase the rate, or can move a type earlier with a signed commit.
 
 ## Verification
 
 | Output | Automatic evidence | What the owner examines |
 |---|---|---|
 | Spec | All contract fields are present. The acceptance files parse. The prototype opens. | The prototype and the acceptance files |
-| Question | Two models give the same answer and name the same source | Only a question with no agreed answer |
+| Plan | No circle. Each ticket has a check. The tickets include all acceptance items. | The number of releases and manual steps |
+| Question | Two models give the same answer and name the same source | Approvals, and objections if necessary |
 | Code | CI, acceptance files, policy rules, API comparison, mutation tests on changed code | The screenshots and the failed checks |
 | Verdict | Each acceptance item has a link to its evidence | The verdict page |
 
@@ -307,15 +474,16 @@ The orchestrator calculates the door and the risk again from the diff. If its re
 
 ```mermaid
 flowchart TD
-    q[Build run ends with a question] --> high{Security, data deletion,<br/>cost or scope?}
-    high -- yes --> ask[Ask the owner]
-    high -- no --> two[Two models look for the answer<br/>in the spec and the code]
+    q[Build run ends with a question] --> appr{Approval type?}
+    appr -- yes --> wait[Ask the owner and wait]
+    appr -- no --> two[Two models look for the answer<br/>in the spec and the code]
     two --> same{Same answer and<br/>same source?}
-    same -- no --> ask
-    same -- yes --> record[Record it as an assumption<br/>and start a new build run]
-    ask --> reply[Owner answers]
-    reply --> rule[Add the answer to the spec template<br/>or to a rule]
-    reply --> build[Start a new build run]
+    same -- yes --> record[Record the assumption]
+    same -- no --> obj[Post the recommendation<br/>and ask why not]
+    wait --> build[Start a new build run]
+    record --> build
+    obj --> build
+    obj -. owner objects before the merge .-> again[End the active run and<br/>build again with the answer]
 ```
 
 Two models can agree and be wrong. Thus, the verdict page lists each assumption.
@@ -338,7 +506,7 @@ The orchestrator writes one comment on the factory PR. It contains:
 1. Each acceptance item, with a link to its evidence.
 2. The approved and the new screenshots, side by side.
 3. The door, the risk and the rollback steps.
-4. The assumptions.
+4. The assumptions, and the recommendations with no objection.
 5. The findings of the review, and the items that the review could not verify.
 
 Each month, the orchestrator gives the `review` task some diffs with known defects. If it does not find them, its verdicts go to level 1 of the trust model.
@@ -406,20 +574,21 @@ Each rule has a check and a bad example. CI of `sequeless-factory` runs each bad
 
 | Rule | Check | Bad example |
 |---|---|---|
-| **R1.** The diff changes only the repository and the files that the spec permits. | Paths of the diff against the spec | A build for sequeless-store that edits `.github/` |
+| **R1.** The diff changes only the repository and the modules of its ticket. | Paths of the diff against the ticket | A build for sequeless-store that edits `.github/` |
 | **R2.** A build does not change an acceptance file or a `protected` path. | Paths of the diff | An edited screenshot |
 | **R3.** An old Flyway migration does not change. | A changed or deleted file in `db/migration/` | An edit of `V1__objects_ontology_outbox.sql` |
 | **R4.** A contract step is not in the same PR as other code. | SQL that removes, renames or narrows, together with Java files | `DROP COLUMN` in a feature PR |
 | **R5.** A public Java type does not break without a major version. | japicmp | A deleted method in an `api` package |
 | **R6.** New behaviour has a property that is off by default. | The `property` field, its default, and a test for each value | A new endpoint that is always on |
-| **R7.** The diff does not change a release file. | Release manifests, changelogs and versions in the POMs | An edited `.release-please-manifest.json` |
+| **R7.** The diff does not change a release file. | Release manifests, changelogs and project versions in the POMs. A ticket can change the version of a dependency. | An edited `.release-please-manifest.json` |
 | **R8.** The change record agrees with the diff. | The calculated door and risk | "Two-way" with a deleted column |
+| **R9.** Only one open PR in a repository adds a Flyway migration. | New files in `db/migration/` in all open factory PRs | Two open PRs that each add `V12` |
 
 R4 and R6 can miss a case, because a script cannot know the full meaning of a change. The `review` task examines the same rules.
 
 ## Trust model
 
-The factory gets trust for each pair of output type and risk. It does not get trust as a whole.
+The factory gets trust for each pair of output type and risk. It does not get trust as a whole. Questions and plans do not use these levels, because their decision class controls them.
 
 ```mermaid
 stateDiagram-v2
@@ -441,7 +610,7 @@ stateDiagram-v2
 |---|---|
 | 1. Full check | Examines each output |
 | 2. Evidence check | Examines the verdict page and merges |
-| 3. Exceptions | Decides only when a check fails or models disagree. The GitHub App merges the other PRs. |
+| 3. Exceptions | Decides only when a check fails. The GitHub App merges the other PRs. It waits 24 hours when an objection is possible. |
 | 4. Audit | Examines a random 10% after the merge |
 
 ### Maximum levels
@@ -456,11 +625,10 @@ The lowest applicable row wins.
 | A repository that publishes a Maven artifact | 2 |
 | Two-way code change in another repository | 3 |
 | Two-way change to a document or a site | 4 |
-| Question | 4, except security, data deletion, cost and scope |
 
 ### How a level changes
 
-- The orchestrator records its decision before the owner decides. The owner does not see this decision first.
+- The orchestrator records its decision before the owner decides. An output counts as a sample only when the owner decides before the orchestrator shows its decision.
 - A false approval is an output that the system approved and the owner rejected.
 - The owner increases a level with a signed commit in `sequeless-factory`. The orchestrator cannot increase a level.
 - The orchestrator decreases a level immediately after a serious defect.
@@ -483,10 +651,10 @@ Thus, level 3 needs 60 samples and level 4 needs 300. A pair with few samples st
 | sequeless-factory: `receiver/` | New. The Cloud Run service of D8 and D9. |
 | sequeless-factory: `orchestrator/` | New. The core, the ports and the adapters of D11. |
 | sequeless-factory: `runner/` | New. The container image, the managed settings, the hooks and the opencode configuration. |
-| sequeless-factory: `policy/` | New. The rules, the bad examples, the repository allow list, the issue author list, the limits and the trust levels. |
+| sequeless-factory: `policy/` | New. The rules, the bad examples, the repository allow list, the issue author list, the decision classes, the limits and the trust levels. |
 | sequeless-factory: `infra/` | New. The definition of the Google Cloud resources and the Tailscale access rules. |
 | sequeless-factory: `docs/runbook.md` | New. How to stop the factory, change a key and restore the database. |
-| sequeless-home: `docs/specs/_factory-template.md` | New. The spec template with the contract block. |
+| sequeless-home: `docs/specs/_factory-template.md` | New. The spec template with the contract block and the ticket list. |
 | sequeless-home: `AGENTS.md` | Change. Add `sequeless-factory` to the list of other repositories. |
 | Each repository on the allow list: branch rules | Change. Require a PR, an approval from a code owner, and the CI checks. |
 
@@ -499,17 +667,17 @@ flowchart LR
     p1[Phase 1<br/>Receive and verify] --> p2[Phase 2<br/>Build in one repository]
     p2 --> p3[Phase 3<br/>Gates and review]
     p3 --> p4[Phase 4<br/>Questions and Ollama]
-    p4 --> p5[Phase 5<br/>Spec drafts and more repositories]
+    p4 --> p5[Phase 5<br/>Plans and more repositories]
     p5 --> p6[Phase 6<br/>Automatic merge]
 ```
 
 | Phase | Work | Exit condition |
 |---|---|---|
 | 1 | Receiver, queue, signature check and stop switch. Write the decisions to a log and start no run. | Checks 1 to 4 pass. |
-| 2 | Runner, egress proxy and Claude Code `build` in sequeless-prototype. The owner examines each PR fully. | Ten specs are complete. The cause of each failure is recorded. |
+| 2 | Runner, egress proxy and Claude Code `build` in sequeless-prototype. Each spec has one ticket. The owner examines each PR fully. | Ten specs are complete. The cause of each failure is recorded. |
 | 3 | Policy rules, change record, `review` and verdict page. | Each bad example is rejected. The review finds the known defects. |
-| 4 | `question-check`, Tailscale, Ollama and opencode. | The owner answers fewer questions for each spec than in phase 2. |
-| 5 | `draft-spec`, then one more repository at a time. | Checks 11 to 14 pass. Each new repository has required checks and code owner approval. |
+| 4 | `question-check`, the decision classes, Tailscale, Ollama and opencode. | Checks 15 to 18 pass. The owner answers fewer questions for each spec than in phase 2. |
+| 5 | `draft-spec`, tickets and `replan`. Then one more repository at a time. | Checks 11 to 14 and 19 to 24 pass. Each new repository has required checks and code owner approval. |
 | 6 | Level 3 for documents and sites. | The sample has 60 outputs with zero false approvals. |
 
 [PR #8](https://github.com/sequeless/sequeless-home/pull/8) records that six repositories had no required status checks on 2026-12-11. Add the checks before phase 5 adds one of them.
@@ -530,17 +698,29 @@ flowchart LR
 12. Add that author to the list with a signed commit, and add the label again. Make sure that one run starts. Then try an unsigned change of the list, and make sure that the orchestrator rejects it.
 13. Edit an issue immediately after the label. Make sure that the draft does not use the new text.
 14. Add a comment with an instruction from a different account. Make sure that the run does not read it.
+15. Give a question of the objection class and do not reply. Make sure that the build continues and that the verdict page shows no reply.
+16. Object after the PR opens. Make sure that the active run ends and that a new run uses the answer.
+17. Give a question of the approval class, and one with an unknown type. Do not reply. Make sure that the two tickets wait.
+18. Tick a box from a different account. Make sure that the orchestrator ignores it and restores the comment.
+19. Sign a plan with a circle. Make sure that the orchestrator rejects it and starts no run.
+20. Sign a plan with two independent tickets and one blocked ticket. Make sure that the first two run in parallel and that the third waits.
+21. Stop one ticket. Make sure that only the tickets that it blocks wait.
+22. Give a `replan` result that adds a repository or a release. Make sure that the orchestrator asks for a new signature.
+23. Use a kernel branch that breaks the store. Make sure that the early build fails before the release PR merges.
+24. Open two tickets that each add a migration in one repository. Make sure that the second waits.
 
 ## Measurements
 
 - Minutes of the owner for each merged PR.
-- Questions to the owner for each spec.
+- Approvals and objections for each spec.
+- Percentage of recommendations that the owner rejects, for each question type.
+- Time that tickets wait for a release or the owner.
 - Percentage of PRs that merge with no change from the owner.
 - False approvals for each pair of output type and risk.
 - Defects found after the merge.
 - Cost for each merged PR.
 
-If the minutes decrease and the defects increase, the levels are too high.
+If the minutes decrease and the defects increase, the levels are too high. If the owner rejects no recommendation for a long time, examine some of them fully.
 
 ## Out of scope
 
