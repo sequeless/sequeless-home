@@ -18,7 +18,7 @@ Make a system of agents that changes an issue into a reviewed pull request (PR).
 
 When the work is complete, these conditions are true:
 
-1. The owner adds a label to an issue, and a draft spec PR opens.
+1. The owner adds a label to an issue from a listed author, and a draft spec PR opens.
 2. The owner signs the spec, and one draft PR opens in each repository that the spec names.
 3. No agent output starts a build, changes a protected file or publishes a release without the necessary approval.
 4. Each PR shows its evidence on one page.
@@ -89,7 +89,7 @@ flowchart LR
 | Service | Product |
 |---|---|
 | Ticket tracker | GitHub Issues, as `docs/agents/issue-tracker.md` says |
-| Ticket source | None in the first version. The owner files the issues. |
+| Ticket source | None in the first version. The authors on the issue author list file the issues (D24). |
 | Git host | GitHub |
 | Orchestrator | A new program in `sequeless-factory`, on one Compute Engine instance |
 | Runner | One new container for each run, on the same instance |
@@ -99,7 +99,7 @@ flowchart LR
 
 | Question | `draft-spec` | `build` | `question-check` | `review` |
 |---|---|---|---|---|
-| What triggers it? | The owner adds the label `write-spec` | A signed spec PR, an answer from the owner, or a failed gate | A `build` run ends with a question | The gates pass on a factory PR |
+| What triggers it? | The owner adds the label `write-spec` to an issue from a listed author | A signed spec PR, an answer from the owner, or a failed gate | A `build` run ends with a question | The gates pass on a factory PR |
 | What does it do? | Writes a spec and acceptance files | Writes code in one repository | Looks for the answer in the spec and the code | Compares the diff with the spec |
 | What is next? | The owner signs the spec | The gates, or `question-check` | A new `build` run, or a question to the owner | The verdict page |
 | Where does a person enter? | The spec PR | The questions on the spec PR | The questions on the spec PR | The factory PR |
@@ -145,6 +145,31 @@ flowchart LR
 - **D22.** The factory never merges in a repository that publishes a Maven artifact. [PR #11](https://github.com/sequeless/sequeless-home/pull/11) records that some documentation merges can also publish.
 - **D23.** New behaviour is off by default behind a configuration property. `docs/agents/design-preferences.md` selects adapters with configuration, not with feature flags. This specification applies the same method to new behaviour.
 
+### Issues
+
+- **D24.** The factory writes a spec only from an issue whose author is on the issue author list. The list is in `policy/issue-authors.yaml` of `sequeless-factory`. The label of the owner is also necessary.
+- **D25.** The list contains numeric GitHub user IDs, because a user name can change. At the start it contains only the owner. An empty list permits no issues. The owner changes the list with a signed commit.
+- **D26.** A `draft-spec` run uses the title and the text of the issue from the label event. A later edit has no effect. To use the new text, the owner removes the label and adds it again.
+- **D27.** The run reads comments only from the owner. To use a comment from another person, the owner quotes it. A listed author gets no other permission.
+- **D28.** The draft spec PR names the issue author and contains the issue text that the run used. It marks text from other persons as not trusted.
+
+```yaml
+# policy/issue-authors.yaml
+issue_authors:
+  - id: 1234567   # example value
+    name: owner   # for the reader only, not used in the check
+```
+
+```mermaid
+flowchart TD
+    label[Label write-spec added] --> who{Did the owner<br/>add it?}
+    who -- no --> ignore[Ignore it and<br/>write to the log]
+    who -- yes --> author{Is the issue author<br/>on the list?}
+    author -- no --> tell[Comment that the author<br/>is not on the list]
+    author -- yes --> copy[Keep the text from<br/>the label event]
+    copy --> run[Start draft-spec]
+```
+
 If the owner does not agree with a decision, change this section before the work starts.
 
 ## From issue to merge
@@ -160,6 +185,7 @@ sequenceDiagram
         Note over O,R: Write the spec
         O->>G: Add label write-spec
         G->>F: Event
+        F->>F: Verify label and issue author
         F->>R: Start draft-spec
         R-->>F: Spec and acceptance files
         F->>G: Open draft spec PR
@@ -457,7 +483,7 @@ Thus, level 3 needs 60 samples and level 4 needs 300. A pair with few samples st
 | sequeless-factory: `receiver/` | New. The Cloud Run service of D8 and D9. |
 | sequeless-factory: `orchestrator/` | New. The core, the ports and the adapters of D11. |
 | sequeless-factory: `runner/` | New. The container image, the managed settings, the hooks and the opencode configuration. |
-| sequeless-factory: `policy/` | New. The rules, the bad examples, the allow list, the limits and the trust levels. |
+| sequeless-factory: `policy/` | New. The rules, the bad examples, the repository allow list, the issue author list, the limits and the trust levels. |
 | sequeless-factory: `infra/` | New. The definition of the Google Cloud resources and the Tailscale access rules. |
 | sequeless-factory: `docs/runbook.md` | New. How to stop the factory, change a key and restore the database. |
 | sequeless-home: `docs/specs/_factory-template.md` | New. The spec template with the contract block. |
@@ -483,7 +509,7 @@ flowchart LR
 | 2 | Runner, egress proxy and Claude Code `build` in sequeless-prototype. The owner examines each PR fully. | Ten specs are complete. The cause of each failure is recorded. |
 | 3 | Policy rules, change record, `review` and verdict page. | Each bad example is rejected. The review finds the known defects. |
 | 4 | `question-check`, Tailscale, Ollama and opencode. | The owner answers fewer questions for each spec than in phase 2. |
-| 5 | `draft-spec`, then one more repository at a time. | Each new repository has required checks and code owner approval. |
+| 5 | `draft-spec`, then one more repository at a time. | Checks 11 to 14 pass. Each new repository has required checks and code owner approval. |
 | 6 | Level 3 for documents and sites. | The sample has 60 outputs with zero false approvals. |
 
 [PR #8](https://github.com/sequeless/sequeless-home/pull/8) records that six repositories had no required status checks on 2026-12-11. Add the checks before phase 5 adds one of them.
@@ -500,6 +526,10 @@ flowchart LR
 8. Stop the instance during a run and start it again. Make sure that the run ends as failed and starts one new attempt only.
 9. Disconnect the Ollama computer. Make sure that builds continue.
 10. Use the stop switch. Make sure that no new run starts and that active runs end.
+11. Add the label to an issue from an author who is not on the list. Make sure that no run starts.
+12. Add that author to the list with a signed commit, and add the label again. Make sure that one run starts. Then try an unsigned change of the list, and make sure that the orchestrator rejects it.
+13. Edit an issue immediately after the label. Make sure that the draft does not use the new text.
+14. Add a comment with an instruction from a different account. Make sure that the run does not read it.
 
 ## Measurements
 
