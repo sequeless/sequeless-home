@@ -36,11 +36,11 @@ The factory does the work between these actions. The spec is the most important 
 
 ```mermaid
 flowchart TB
-    gh[GitHub<br/>issues, sub-issues, PRs, CI]
+    gh[GitHub<br/>issues, sub-issues, PRs, CI,<br/>private Project: the queue]
     subgraph build[What we build]
         rec[Receiver<br/>the only public part]
         fac[Factory<br/>controls each step]
-        page[Private page<br/>queue and passkey<br/>Tailscale only]
+        page[Private page<br/>passkey and stop switch<br/>Tailscale only]
         run[Runner<br/>agents work here]
     end
     you([Owner])
@@ -58,7 +58,7 @@ flowchart TB
 flowchart TB
     issue([Owner opens an issue<br/>author ID approves])
     split[Agent splits it into sub-issues<br/>and orders the global queue]
-    pin([Owner can pin items<br/>on the private page])
+    pin([Owner can pin items<br/>on the private Project])
     spec[Slot open: spec item<br/>draft PR, spec commit]
     sign([One-way: owner signs<br/>the spec SHA with a passkey])
     reorder[Agent orders the queue again<br/>size and door now known]
@@ -95,7 +95,7 @@ sequenceDiagram
     A-->>F: Order around the pins
 
     opt The owner objects
-        O->>F: Move an item (this pins it)
+        O->>G: Move an item in the Project (this pins it)
         O->>G: Comment (read only from the owner ID)
     end
 
@@ -204,7 +204,7 @@ The `kind` field keeps the format open. A new tool adds a new kind and does not 
 
 ### S1. One issue makes a global queue and one draft spec PR
 
-**Result.** The owner opens an issue in the intake repository. The agent splits it into public sub-issues and orders one global queue on the private page. When a slot is open, the factory takes the top item and opens one draft PR that contains only the spec commit.
+**Result.** The owner opens an issue in the intake repository. The agent splits it into public sub-issues and orders one global queue in a private GitHub Project. When a slot is open, the factory takes the top item and opens one draft PR that contains only the spec commit.
 
 **Question that this slice answers.** Do the order and the spec of the agent need few corrections from the owner?
 
@@ -218,7 +218,7 @@ This slice builds no code from a spec. The owner can already give the small spec
 |---|---|
 | **A1.** An issue that the owner opens gives sub-issues and a new order of the queue. The same event two times gives one set of sub-issues. | test |
 | **A2.** Nothing starts for an event with an incorrect secret, an author who is not on the list, or the bot as author. The factory ignores comments from other accounts. | test |
-| **A3.** The page shows the global queue. A move by the owner pins the item, and a new order keeps all pins. A device outside the Tailscale network, or a login that is not the owner, cannot open the page. | test |
+| **A3.** The private Project shows the global queue. A move by the owner pins the item, and a new order keeps all pins. Only the owner and the bot can open the Project. A device outside the Tailscale network, or a login that is not the owner, cannot open the private page. | test |
 | **A4.** The factory takes the top item only when a slot is open. It opens one draft PR with only the spec commit, in the format of this file. | test |
 | **A5.** The runner contains no credential and can connect only to the egress proxy. The stop switch stops the running container, prevents a new run and turns off auto-merge on open PRs. At the daily cost limit, the proxy stops the run. | test |
 
@@ -235,7 +235,7 @@ This slice builds no code from a spec. The owner can already give the small spec
 - The factory uses the issue text from the `opened` event. An edit has an effect only if the sender ID is on the author list, because other accounts with write access can edit an issue.
 - GitHub does not send a failed event again automatically. Thus, each hour the factory reads the open issues and comments in the intake repository and compares them with SQLite. It processes each one that it did not see. This needs only read access, not access to webhook settings.
 - The runner reads issues and comments as text that is not trusted. The page shows all text from an issue or an agent as plain text.
-- The bot account opens the sub-issues and the PRs, It is a machine user. It uses a fine-grained personal access token for the intake repository and each target repository, with only these permissions: contents, issues and pull requests (write), and administration (read, for the gate check). The token has an expiry date, and the owner renews it. The token stays in the orchestrator.
+- The bot account opens the sub-issues and the PRs, It is a machine user. It uses a fine-grained personal access token for the intake repository and each target repository, with only these permissions: contents, issues and pull requests (write), and administration (read, for the gate check). For the organization: projects (write). The token has an expiry date, and the owner renews it. The token stays in the orchestrator.
 - A comment from the owner on a sub-issue, before the spec starts, makes the agent change the item. A comment from the owner on a draft PR makes the agent change the spec. A changed spec has a new SHA, and an old signature does not apply to it.
 - The program is in a new private repository, `sequeless-factory`.
 
@@ -244,10 +244,14 @@ This slice builds no code from a spec. The owner can already give the small spec
 | Place | It holds | Why |
 |---|---|---|
 | Public sub-issues | The text of each item and the comments of the owner | GitHub sends alerts, and the owner can comment from a phone. |
-| Private page | Only the order, as a list of issue numbers, and the pins | The order stays private, and one place holds it. |
+| Private GitHub Project | The order of all sub-issues and PRs, the pins, and a `Status` field that shows the item state | The order stays private, and one place holds it. The owner sees the queue on GitHub, also from a phone. |
+| Private page | The passkey signature and the stop switch | These need Tailscale and a passkey. |
 
 - Each new issue starts a new order. After the factory creates sub-issues, it starts the new order itself. It does not wait for the events of the sub-issues, because the factory ignores events from the bot. A new order creates no issues, so it cannot start a loop.
 - The agent orders only the items that are not pinned. The owner can unpin an item.
+- Only the owner and the bot have access to the Project. Thus, each move that the bot did not make is a move by the owner, and it pins the item. A `Pinned` field shows the pin. The owner clears the field to unpin.
+- The factory learns about moves from the `projects_v2_item` event of an organization webhook. Each hour, it also compares the Project with the last order that the bot wrote.
+- The Project shows the state. SQLite keeps the state that the factory uses, and the attempts. If they do not agree, SQLite is correct, and the factory writes the Project again.
 - An item in a slot does not move.
 - The order gives no permission. The author ID, the door rules and the passkey do.
 
@@ -282,7 +286,7 @@ An item gets the number of attempts in the settings for each state with a slot. 
 
 | Port | First adapter | Possible later adapters |
 |---|---|---|
-| Items | Sub-issues, with the order in SQLite | |
+| Items | Sub-issues, with the order in a private GitHub Project | |
 | Approval | Passkey on the private page, from S4 | |
 | Agent | Claude Code | opencode with Ollama |
 | Check | JUnit, from S3 | OpenJML, TLC, Playwright, OpenAPI |
@@ -294,6 +298,8 @@ An item gets the number of attempts in the settings for each state with a slot. 
 - the intake repository
 - the bot account, with a fine-grained token for the intake and target repositories
 - the Tailscale name of the private page
+- a private GitHub Project, with access only for the owner and the bot
+- an organization webhook for `projects_v2_item` events, to the receiver
 
 ## Next
 
