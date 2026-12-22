@@ -13,7 +13,7 @@ Agents change a GitHub issue into small, checked pull requests (PRs). The owner 
 | Work | Actions of the owner |
 |---|---|
 | Two-way | Open the issue. |
-| One-way | Open the issue. Sign the spec with a passkey. Mark the PR ready. |
+| One-way | Open the issue. Sign the spec with a passkey. |
 
 At all times, the owner can comment on a proposal, pin an item in the queue, close a PR or stop all work.
 
@@ -25,7 +25,7 @@ The factory does the work between these actions. The spec is the most important 
 
 1. Work starts only from an issue that the owner opened, or from a bot proposal for that work. A bot proposal never approves itself.
 2. One-way work needs an approval that only the owner can give. The approval applies to one commit SHA.
-3. An agent never has a credential, and never approves, merges or releases. The factory, not the agent, merges two-way work after all gates pass. The factory acts on GitHub as a bot account. The project does not build a GitHub App.
+3. An agent never has a credential, and never approves, merges or releases. The bot, not the agent, turns on auto-merge. GitHub merges only when all required checks pass. A CI job, not the bot, decides the door and checks the approval. The factory acts on GitHub as a bot account. The project does not build a GitHub App.
 4. An agent cannot change the checks that judge its work.
 5. Evidence comes from the factory or from CI, never from the text of an agent.
 6. The owner can stop all work immediately.
@@ -64,16 +64,15 @@ flowchart TB
     reorder[Agent orders the queue again<br/>size and door now known]
     code[Slot open: build item<br/>code commit, spec locked]
     gates[Gate check, factory checks, CI]
-    readyF[Two-way: factory marks ready]
-    readyO([One-way: owner marks ready])
+    readyF[Bot marks ready<br/>and turns on auto-merge]
+    gate[CI door gate<br/>one-way: passkey signature]
     merge[GitHub merges<br/>merge commit, checks pass]
 
     issue --> split --> pin --> spec
     spec -- two-way --> reorder
     spec -- one-way --> sign --> reorder
     reorder --> code --> gates
-    gates --> readyF --> merge
-    gates --> readyO --> merge
+    gates --> readyF --> gate --> merge
     merge -- agent updates proposals --> split
 ```
 
@@ -120,11 +119,10 @@ sequenceDiagram
     G->>G: CI runs the required checks and reports the test IDs
     G->>F: Event: check_suite completed
 
-    alt Two-way
-        F->>G: Mark ready, turn on auto-merge
-    else One-way
-        O->>G: Mark ready
-        F->>G: factory/approved passes, turn on auto-merge
+    F->>G: Mark ready, turn on auto-merge
+    G->>G: CI door gate: door from the diff
+    opt One-way
+        G->>G: Verify the passkey signature of the spec
     end
     G->>G: Checks pass, merge commit
     G->>F: Event: merged
@@ -237,7 +235,7 @@ This slice builds no code from a spec. The owner can already give the small spec
 - The factory uses the issue text from the `opened` event. An edit has an effect only if the sender ID is on the author list, because other accounts with write access can edit an issue.
 - GitHub does not send a failed event again automatically. Thus, each hour the factory reads the open issues and comments in the intake repository and compares them with SQLite. It processes each one that it did not see. This needs only read access, not access to webhook settings.
 - The runner reads issues and comments as text that is not trusted. The page shows all text from an issue or an agent as plain text.
-- The bot account opens the sub-issues and the PRs, and posts the factory checks as commit statuses. It is a machine user. It uses a fine-grained personal access token for the intake repository and each target repository, with only these permissions: contents, issues and pull requests (write), commit statuses (write), and administration (read, for the gate check). The token has an expiry date, and the owner renews it. The token stays in the orchestrator.
+- The bot account opens the sub-issues and the PRs, It is a machine user. It uses a fine-grained personal access token for the intake repository and each target repository, with only these permissions: contents, issues and pull requests (write), and administration (read, for the gate check). The token has an expiry date, and the owner renews it. The token stays in the orchestrator.
 - A comment from the owner on a sub-issue, before the spec starts, makes the agent change the item. A comment from the owner on a draft PR makes the agent change the spec. A changed spec has a new SHA, and an old signature does not apply to it.
 - The program is in a new private repository, `sequeless-factory`.
 
@@ -303,7 +301,7 @@ The order is a proposal. The result of S1 can change it.
 
 - **S2. The checks that judge the work are in place and can fail.** This slice comes before the first code commit. A gate-check program reads the target repository before each build item. Branch protection on `main` must require the listed CI checks and permit merge commits. Each called workflow must be pinned by commit SHA. sequeless-prototype now calls `sequeless-build` by the tag `workflows-v0.1.5`, and a tag can move. Each day, and after each change to a workflow, the factory sends one known-bad patch for each check, and CI must reject it. The program has read access only. A failure sends an alert and stops automatic merges. The check is also useful for PRs that the owner makes by hand. Question: do the present checks reject a bad patch?
 - **S3. A two-way spec item gets a code commit and merges.** When a slot is open, the agent adds the code commit to the draft PR. The factory rejects a commit that changes a file from the spec commit, an acceptance test, a build file (for example `pom.xml`) or `.github/`. It applies the door rules again to the diff. The tests must fail before the code commit and pass after it, in a clean container. A different model reviews the change (see **Open questions**). Then the factory marks the PR ready and turns on auto-merge. GitHub merges with a merge commit when the required checks pass. A squash is not permitted, because it removes the spec commit. The factory records each automatic merge with its result, and a revert counts as a bad result. The first target is sequeless-prototype, because it is not released or deployed. Question: can an agent complete a small spec when the owner gives only this format?
-- **S4. One-way work with a passkey.** The private page shows the spec at one SHA, with each sentence beside its check. The owner signs that SHA with a passkey. A commit from the GitHub web interface does not prove this, because GitHub signs it with its own key. After the code commit and the gates, the owner marks the PR ready. The factory then posts the required check `factory/approved`. The check passes only if the spec files at the head of the PR are the same as the files at the signed SHA. Then the factory turns on auto-merge. One-way items wait in the queue until this slice works. Question: is approval from a phone safe and fast?
+- **S4. One-way work with a passkey.** The private page shows the spec at one SHA, with each sentence beside its check. The owner signs that SHA with a passkey. The owner signs only the spec, before the code exists. The owner does not examine the code. A commit from the GitHub web interface does not prove this, because GitHub signs it with its own key. The bot adds the signature to the PR. After the code commit, the bot marks the PR ready and turns on auto-merge, as for two-way work. The required CI job `door-gate` in the pinned workflow of `sequeless-build` decides if the PR can merge. It applies the door rules to the diff. For one-way work, it verifies the signature with the public key of the owner, which is in a protected path. It also verifies that the spec files at the head of the PR are the same as the files at the signed SHA. The check is a CI job, not a commit status from the bot, because branch protection can require that GitHub Actions is the source of a check. Any account with write access can post a commit status. One-way items wait in the queue until this slice works. Question: is approval from a phone safe and fast?
 - **S5. Formal checks.** Add the kinds `jml` and `tla`. Try them on one critical decision class. The gate rejects JML text in a Java file from the agent, because `assume` can hide an error. Each formal check has a broken example that must fail. Question: does the owner understand a contract quickly enough to approve it?
 
 ## Open questions
@@ -311,6 +309,7 @@ The order is a proposal. The result of S1 can change it.
 The owner did not decide these items. Each one is a proposal.
 
 - **The reviewer.** In S3 the reviewer is an agent: a different AI model, not a person. Proposal: the reviewer can send the work back one time, but it can never make the work pass. Limit 5 says that the text of an agent is not evidence.
+- **The review check.** A commit status `factory/review` from the bot can be copied by any account with write access. Proposal: CI reads the result of the reviewer, or the reviewer stays advisory.
 - **The review setting.** If branch protection requires an approving review, auto-merge never starts. Proposal: the S2 gate check examines this setting.
 - **A revert.** Proposal: one revert of an automatic merge turns off auto-merge until the owner turns it on again.
 
