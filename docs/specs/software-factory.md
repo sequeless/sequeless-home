@@ -25,7 +25,7 @@ The factory does the work between these actions. The spec is the most important 
 
 1. Work starts only from an issue that the owner opened, or from a bot proposal for that work. A bot proposal never approves itself.
 2. One-way work needs an approval that only the owner can give. The approval applies to one commit SHA.
-3. An agent never has a credential, and never approves, merges or releases. The factory, not the agent, merges two-way work after all gates pass. The factory acts on GitHub as a GitHub App, not as a user account.
+3. An agent never has a credential, and never approves, merges or releases. The factory, not the agent, merges two-way work after all gates pass. The factory acts on GitHub as a bot account. The project does not build a GitHub App.
 4. An agent cannot change the checks that judge its work.
 5. Evidence comes from the factory or from CI, never from the text of an agent.
 6. The owner can stop all work immediately.
@@ -91,7 +91,7 @@ sequenceDiagram
     F->>F: Check the author ID
     F->>A: Split the issue
     A-->>F: Items
-    F->>G: Open public sub-issues (App)
+    F->>G: Open public sub-issues (bot)
     F->>A: Order the global queue
     A-->>F: Order around the pins
 
@@ -219,7 +219,7 @@ This slice builds no code from a spec. The owner can already give the small spec
 | Item | Check |
 |---|---|
 | **A1.** An issue that the owner opens gives sub-issues and a new order of the queue. The same event two times gives one set of sub-issues. | test |
-| **A2.** Nothing starts for an event with an incorrect secret, an author who is not on the list, or the App as author. The factory ignores comments from other accounts. | test |
+| **A2.** Nothing starts for an event with an incorrect secret, an author who is not on the list, or the bot as author. The factory ignores comments from other accounts. | test |
 | **A3.** The page shows the global queue. A move by the owner pins the item, and a new order keeps all pins. A device outside the Tailscale network, or a login that is not the owner, cannot open the page. | test |
 | **A4.** The factory takes the top item only when a slot is open. It opens one draft PR with only the spec commit, in the format of this file. | test |
 | **A5.** The runner contains no credential and can connect only to the egress proxy. The stop switch stops the running container, prevents a new run and turns off auto-merge on open PRs. At the daily cost limit, the proxy stops the run. | test |
@@ -235,9 +235,9 @@ This slice builds no code from a spec. The owner can already give the small spec
 - The stop switch is on the private page.
 - The owner opens all issues in one intake repository. The `repository` field of each item names the target repository.
 - The factory uses the issue text from the `opened` event. An edit has an effect only if the sender ID is on the author list, because other accounts with write access can edit an issue.
-- GitHub does not send a failed event again automatically. Thus, the factory asks the delivery API of the App for failed events each hour and requests them again.
+- GitHub does not send a failed event again automatically. Thus, each hour the factory reads the open issues and comments in the intake repository and compares them with SQLite. It processes each one that it did not see. This needs only read access, not access to webhook settings.
 - The runner reads issues and comments as text that is not trusted. The page shows all text from an issue or an agent as plain text.
-- A GitHub App opens the sub-issues and the PRs. It is installed on the intake repository and on each target repository, with only the permissions that it uses. Its private key stays in the orchestrator. Its tokens expire after one hour.
+- The bot account opens the sub-issues and the PRs, and posts the factory checks as commit statuses. It is a machine user. It uses a fine-grained personal access token for the intake repository and each target repository, with only these permissions: contents, issues and pull requests (write), commit statuses (write), and administration (read, for the gate check). The token has an expiry date, and the owner renews it. The token stays in the orchestrator.
 - A comment from the owner on a sub-issue, before the spec starts, makes the agent change the item. A comment from the owner on a draft PR makes the agent change the spec. A changed spec has a new SHA, and an old signature does not apply to it.
 - The program is in a new private repository, `sequeless-factory`.
 
@@ -248,7 +248,7 @@ This slice builds no code from a spec. The owner can already give the small spec
 | Public sub-issues | The text of each item and the comments of the owner | GitHub sends alerts, and the owner can comment from a phone. |
 | Private page | Only the order, as a list of issue numbers, and the pins | The order stays private, and one place holds it. |
 
-- Each new issue starts a new order. After the factory creates sub-issues, it starts the new order itself. It does not wait for the events of the sub-issues, because the factory ignores events from the App. A new order creates no issues, so it cannot start a loop.
+- Each new issue starts a new order. After the factory creates sub-issues, it starts the new order itself. It does not wait for the events of the sub-issues, because the factory ignores events from the bot. A new order creates no issues, so it cannot start a loop.
 - The agent orders only the items that are not pinned. The owner can unpin an item.
 - An item in a slot does not move.
 - The order gives no permission. The author ID, the door rules and the passkey do.
@@ -294,7 +294,7 @@ An item gets the number of attempts in the settings for each state with a slot. 
 - the daily cost limit
 - the numeric GitHub IDs of the authors
 - the intake repository
-- the GitHub App, installed on the intake and target repositories
+- the bot account, with a fine-grained token for the intake and target repositories
 - the Tailscale name of the private page
 
 ## Next
