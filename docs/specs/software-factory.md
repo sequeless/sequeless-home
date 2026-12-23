@@ -1,8 +1,8 @@
 # Specification: a software factory for the Sequeless repositories
 
-- Status: proposed. The owner approves only the sections **Intent**, **Spec format** and **Now**.
+- Status: proposed. Round 3 revision. The owner approves only the sections **Intent**, **Spec format** and **Now**.
 - Language: this specification uses ASD-STE100 Simplified Technical English. Technical names stay as they are.
-- Source: sequeless-prototype at `faa621a`. Nobody built or ran a part of the factory.
+- Source: sequeless-prototype at `faa621a`, where CI job `build / maven` failed (run 50009053689). S1 needs no green CI, because it opens draft PRs and merges nothing; S3 needs green CI. Nobody built or ran a part of the factory.
 
 This file is a stack. Only the first slice has detail. Each later slice gets its detail when it moves to **Now**.
 
@@ -66,7 +66,7 @@ flowchart TB
     gates[Gate check, factory checks, CI]
     readyF[Bot marks ready<br/>and turns on auto-merge]
     gate[CI door gate<br/>one-way: passkey signature]
-    merge[GitHub merges<br/>merge commit, checks pass]
+    merge[GitHub merges<br/>rebase merge, checks pass]
 
     issue --> split --> pin --> spec
     spec -- two-way --> reorder
@@ -83,7 +83,7 @@ sequenceDiagram
     participant F as Factory and page
     participant A as Agent
 
-    Note over O,A: Stop switch and cost limit work at all times
+    Note over O,A: Stop switch and run timeout work at all times
 
     O->>G: Open an issue
     G->>F: Event: issue opened
@@ -124,7 +124,7 @@ sequenceDiagram
     opt One-way
         G->>G: Verify the passkey signature of the spec
     end
-    G->>G: Checks pass, merge commit
+    G->>G: Checks pass, rebase merge
     G->>F: Event: merged
     F->>A: Update the proposals, order the queue
 ```
@@ -148,16 +148,20 @@ The factory uses this method for its work, and this file uses it for the factory
 
 ## Spec format
 
+> Round 3 changed this section. Owner approval needed.
+
 A spec is a directory. It is the first commit of a draft PR. The code is the second commit of the same PR.
 
 ```text
 docs/specs/<name>/
-  spec.md        Markdown: why, what, limits, rollback. One page maximum.
+  README.md        Markdown: why, what, limits, rollback. One page maximum.
   formal/        Contracts and models. Optional, from slice S5.
 <target path>    Each acceptance test, at the path where the build runs it.
 ```
 
-The spec commit adds each acceptance test at its `target` path. Thus, CI on the spec commit must fail for each `test` check. That failure is the "fail before" evidence.
+Each README starts with a top-level title that names the spec, for example `# UX implementation spec: <title>`.
+
+The spec commit adds each acceptance test at each target path. Thus, CI on the spec commit must fail for each `test` check. That failure is the "fail before" evidence.
 
 Each part has a different purpose.
 
@@ -168,20 +172,20 @@ Each part has a different purpose.
 | OpenJML contract | Is this method correct for all permitted inputs? | OpenJML, from S5 |
 | TLA+ model | Is the design safe for each order of events? | TLC, from S5 |
 
-`spec.md` starts with this block:
+`README.md` starts with this block:
 
 ```yaml
 slice: limit-writes
 repository: sequeless-prototype
 door: two-way
-exposure: disabled     # disabled, preview or enabled
+exposure: disabled
 rollback: "Revert the PR."
 checks:
-  - id: A1
+  - id: S1-A1
     says: "A write above the limit is rejected."
     kind: test
-    target: sequeless-app/src/test/java/org/sequeless/app/WriteLimitTest.java
-  - id: A2
+    targets: [sequeless-app/src/test/java/org/sequeless/app/WriteLimitTest.java]
+  - id: S1-A2
     says: "The error text is clear to a user."
     kind: owner
 ```
@@ -190,21 +194,23 @@ checks:
 - `kind` is `test` or `owner` until S5. `owner` means that a person examines the item. A spec has one `test` minimum.
 - The orchestrator rejects a `kind` that it does not know. It never ignores one.
 - If the sentence and the check do not agree, the spec is incorrect. The run stops and the owner corrects the spec.
-- CI reports the ID of each test that ran and passed, from the JUnit XML. The factory compares these IDs with the `test` checks. A missing ID is a failure, also when CI is green.
+- CI reports the ID of each test that ran and passed, from the JUnit XML. This needs a `sequeless-build` release with JUnit reporting; the `workflows-v0.1.5` tag has none. The factory compares these IDs with the `test` checks. A missing ID is a failure, also when CI is green.
 - Use the weakest check that is sufficient. Use a test for an example, a contract for a critical decision, and a model for parallel work.
 
 The `kind` field keeps the format open. A new tool adds a new kind and does not change an old spec.
 
-**The door.** The agent proposes `door`, but the factory decides it with fixed rules. A change is one-way if it touches a public API, stored data, a migration, a release file or a repository that is released. The agent cannot make work two-way with a label.
+**The door.** The agent proposes `door`, but the factory decides it with fixed rules. A change is one-way if it touches a public API, a service provider interface (SPI), stored data (for example a migration), a release file, or a repository that is released. The agent cannot make work two-way with a label.
 
-- A change is two-way only if each path that it changes is on the allowlist of the repository. All other changes are one-way. The allowlist starts small.
+- A change is two-way only if each path that it changes is on the allowlist of the target repository, kept in the factory repository. All other changes are one-way. The allowlist is a factory file, added by the S3 slice.
 - The factory applies the rules to the spec, and again to the diff of the code commit. If the second result is one-way, the item stops and waits for the owner.
 
 ## Now
 
+> Round 3 changed this section. Owner approval needed.
+
 ### S1. One issue makes a global queue and one draft spec PR
 
-**Result.** The owner opens an issue in the intake repository. The agent splits it into public sub-issues and orders one global queue in a private GitHub Project. When a slot is open, the factory takes the top item and opens one draft PR that contains only the spec commit.
+**Result.** The owner opens an issue in `sequeless-home` with the label `factory`. The agent splits it into public sub-issues and orders one global queue in a private GitHub Project. When a slot is open, the factory takes the top item and opens one draft PR that contains only the spec commit.
 
 **Question that this slice answers.** Do the order and the spec of the agent need few corrections from the owner?
 
@@ -216,28 +222,28 @@ This slice builds no code from a spec. The owner can already give the small spec
 
 | Item | Check |
 |---|---|
-| **A1.** An issue that the owner opens gives sub-issues and a new order of the queue. The same event two times gives one set of sub-issues. | test |
-| **A2.** Nothing starts for an event with an incorrect secret, an author who is not on the list, or the bot as author. The factory ignores comments from other accounts. | test |
-| **A3.** The private Project shows the global queue. A move by the owner pins the item, and a new order keeps all pins. Only the owner and the bot can open the Project. A device outside the Tailscale network, or a login that is not the owner, cannot open the private page. | test |
-| **A4.** The factory takes the top item only when a slot is open. It opens one draft PR with only the spec commit, in the format of this file. | test |
-| **A5.** The runner contains no credential and can connect only to the egress proxy. The stop switch stops the running container, prevents a new run and turns off auto-merge on open PRs. At the daily cost limit, the proxy stops the run. | test |
+| **S1-A1.** One issue gives one set of sub-issues and one new order of the queue, and the same event twice gives the same result. | test |
+| **S1-A2.** Nothing starts for an event with an incorrect secret, an author who is not on the list, the bot as author, or no label `factory`, and the factory ignores comments from other accounts; the receiver accepts `issue_comment` events, which include comments on pull requests. | test |
+| **S1-A3.** The private Project shows the global queue, a move by the owner pins the item, a new order keeps all pins, and a request that lacks the owner's identity header, or that carries another login, gets no private page. | test |
+| **S1-A4.** The factory takes the top item only when a slot is open, and it opens one draft PR with only the spec commit, in the format of the spec. | test |
+| **S1-A5.** The runner has no credential and can connect only to the egress proxy; the stop switch stops the running containers and prevents new runs; and the run timeout stops a run. | test |
 
 **Structure**
 
-- The receiver is a Cloud Run service. It verifies the webhook secret and puts the event in a Pub/Sub queue. It has no GitHub token.
-- One Compute Engine instance has the orchestrator, the private page, the egress proxy and one runner container at a time. It has no public port.
-- The runner uses the container pattern of `bbartolome/tride`, with these changes: no home directory mounts, no `docker.sock` and no Tailscale network. Its only network is an internal Docker network to the egress proxy. The proxy allows the model API and the package registries, for example Maven Central.
-- The orchestrator, not the runner, starts the clean test container. The test container has the same limits as the runner.
-- The egress proxy adds the model key, counts the tokens and stops a run at the daily cost limit.
+- The receiver is a service on the factory instance, reached through Tailscale Funnel. It verifies the webhook signature and puts the event in the factory's queue. It has no GitHub token. It is the only public part of the factory.
+- One Compute Engine instance has the orchestrator, the private page, the egress proxy and one runner container at a time. Its one public port is the webhook receiver's, through Tailscale Funnel.
+- The runner uses its own image, with opencode as the agent. It has no home directory mount, no `docker.sock`, and it is not on the tailnet. Its only network is `factory-runner-net`, an internal network whose only other member is the egress proxy. The proxy forwards only the model's HTTP paths to the Ollama endpoint on the tailnet, and no other host.
+- From S3, the orchestrator, not the runner, starts the clean test container. The test container has the same limits as the runner.
+- The egress proxy adds no key. It forwards only to the Ollama endpoint.
 - The private page uses `tailscale serve --https` on the full `ts.net` name. The owner sets this name one time, because a passkey works only with its name. The page accepts a request only when the Tailscale identity header is the login of the owner.
 - The stop switch is on the private page.
-- The owner opens all issues in one intake repository. The `repository` field of each item names the target repository.
-- The factory uses the issue text from the `opened` event. An edit has an effect only if the sender ID is on the author list, because other accounts with write access can edit an issue.
-- GitHub does not send a failed event again automatically. Thus, each hour the factory reads the open issues and comments in the intake repository and compares them with SQLite. It processes each one that it did not see. This needs only read access, not access to webhook settings.
+- The owner opens all issues in `sequeless-home`, with the label `factory`. The `repository` field of each item names the target repository.
+- The factory uses the issue text from the `opened` event. An edit has an effect only on an issue that the owner opened (the issue's author ID is on the author list), because other accounts with write access can edit an issue.
+- GitHub does not send a failed event again automatically. Thus, each hour the factory reads the open issues and comments in `sequeless-home` and compares them with SQLite. It processes each one that it did not see. This needs only read access, not access to webhook settings.
 - The runner reads issues and comments as text that is not trusted. The page shows all text from an issue or an agent as plain text.
-- The bot account opens the sub-issues and the PRs, It is a machine user. It uses a fine-grained personal access token for the intake repository and each target repository, with only these permissions: contents, issues and pull requests (write), and administration (read, for the gate check). For the organization: projects (write). The token has an expiry date, and the owner renews it. The token stays in the orchestrator.
-- A comment from the owner on a sub-issue, before the spec starts, makes the agent change the item. A comment from the owner on a draft PR makes the agent change the spec. A changed spec has a new SHA, and an old signature does not apply to it.
-- The program is in a new private repository, `sequeless-factory`.
+- The bot account opens the sub-issues and the PRs, It is a machine user. It uses a fine-grained personal access token for `sequeless-home` and each target repository, with only these permissions: contents, issues and pull requests (write). For the organization: Projects (write). The S1 token has no administration permission; the S2 gate check adds it. If a Project write is refused, the order stays in SQLite, and each parent gets a comment. The token has an expiry date, and the owner renews it. The token stays in the orchestrator.
+- A comment from the owner on a sub-issue changes the item only when the item is blocked, and then the item goes back to the queue. A comment on a draft PR changes nothing in S1. A changed spec has a new SHA, and an old signature does not apply to it.
+- The program is in a new public repository, `sequeless-factory`.
 
 **Where the items live**
 
@@ -250,7 +256,7 @@ This slice builds no code from a spec. The owner can already give the small spec
 - Each new issue starts a new order. After the factory creates sub-issues, it starts the new order itself. It does not wait for the events of the sub-issues, because the factory ignores events from the bot. A new order creates no issues, so it cannot start a loop.
 - The agent orders only the items that are not pinned. The owner can unpin an item.
 - Only the owner and the bot have access to the Project. Thus, each move that the bot did not make is a move by the owner, and it pins the item. A `Pinned` field shows the pin. The owner clears the field to unpin.
-- The factory learns about moves from the `projects_v2_item` event of an organization webhook. Each hour, it also compares the Project with the last order that the bot wrote.
+- The factory learns about moves by comparing the Project with the last order that the bot wrote, once an hour.
 - The Project shows the state. SQLite keeps the state that the factory uses, and the attempts. If they do not agree, SQLite is correct, and the factory writes the Project again.
 - An item in a slot does not move.
 - The order gives no permission. The author ID, the door rules and the passkey do.
@@ -279,7 +285,7 @@ An item gets the number of attempts in the settings for each state with a slot. 
 |---|---|
 | Slots, the number of items that run at the same time | 1 |
 | Authors whose issues start work | The owner |
-| Daily cost limit | The owner gives it |
+| Run timeout | 60 minutes |
 | Attempts before an item goes to `blocked` | 1 |
 
 **Decisions that this slice delays**
@@ -288,25 +294,27 @@ An item gets the number of attempts in the settings for each state with a slot. 
 |---|---|---|
 | Items | Sub-issues, with the order in a private GitHub Project | |
 | Approval | Passkey on the private page, from S4 | |
-| Agent | Claude Code | opencode with Ollama |
+| Agent | opencode with Ollama | Claude Code |
 | Check | JUnit, from S3 | OpenJML, TLC, Playwright, OpenAPI |
 
 **Before the work starts, the owner gives:**
 
-- the daily cost limit
+- the run timeout, by default 60 minutes
 - the numeric GitHub IDs of the authors
-- the intake repository
+- `sequeless-home`
 - the bot account, with a fine-grained token for the intake and target repositories
 - the Tailscale name of the private page
 - a private GitHub Project, with access only for the owner and the bot
-- an organization webhook for `projects_v2_item` events, to the receiver
+- a repository webhook on `sequeless-home` for `issues` and `issue_comment` events, to the receiver.
+
+The S1 detail, with its work items, is in `docs/specs/software-factory/S1/README.md`.
 
 ## Next
 
 The order is a proposal. The result of S1 can change it.
 
-- **S2. The checks that judge the work are in place and can fail.** This slice comes before the first code commit. A gate-check program reads the target repository before each build item. Branch protection on `main` must require the listed CI checks and permit merge commits. Each called workflow must be pinned by commit SHA. sequeless-prototype now calls `sequeless-build` by the tag `workflows-v0.1.5`, and a tag can move. Each day, and after each change to a workflow, the factory sends one known-bad patch for each check, and CI must reject it. The program has read access only. A failure sends an alert and stops automatic merges. The check is also useful for PRs that the owner makes by hand. Question: do the present checks reject a bad patch?
-- **S3. A two-way spec item gets a code commit and merges.** When a slot is open, the agent adds the code commit to the draft PR. The factory rejects a commit that changes a file from the spec commit, an acceptance test, a build file (for example `pom.xml`) or `.github/`. It applies the door rules again to the diff. The tests must fail before the code commit and pass after it, in a clean container. A different model reviews the change (see **Open questions**). Then the factory marks the PR ready and turns on auto-merge. GitHub merges with a merge commit when the required checks pass. A squash is not permitted, because it removes the spec commit. The factory records each automatic merge with its result, and a revert counts as a bad result. The first target is sequeless-prototype, because it is not released or deployed. Question: can an agent complete a small spec when the owner gives only this format?
+- **S2. The checks that judge the work are in place and can fail.** This slice comes before the first code commit. A gate-check program reads the target repository before each build item. Branch protection on `main` must require the listed CI checks and permit rebase merges. Each called workflow must be pinned by commit SHA. sequeless-prototype now calls `sequeless-build` by the tag `workflows-v0.1.5`, and a tag can move. Each day, and after each change to a workflow, the factory sends one known-bad patch for each check, and CI must reject it. The program has read access only. A failure sends an alert and stops automatic merges. The check is also useful for PRs that the owner makes by hand. Question: do the present checks reject a bad patch?
+- **S3. A two-way spec item gets a code commit and merges.** When a slot is open, the agent adds the code commit to the draft PR. The factory rejects a commit that changes a file from the spec commit, an acceptance test, a build file (for example `pom.xml`) or `.github/`. It applies the door rules again to the diff. The tests must fail before the code commit and pass after it, in a clean container. A different model reviews the change (see **Open questions**). Then the factory marks the PR ready and turns on auto-merge. GitHub rebase-merges when the required checks pass. A squash is not permitted, because it removes the spec commit. The factory records each automatic merge with its result, and a revert counts as a bad result. The first target is sequeless-prototype, because it is not released or deployed. Question: can an agent complete a small spec when the owner gives only this format?
 - **S4. One-way work with a passkey.** The private page shows the spec at one SHA, with each sentence beside its check. The owner signs that SHA with a passkey. The owner signs only the spec, before the code exists. The owner does not examine the code. A commit from the GitHub web interface does not prove this, because GitHub signs it with its own key. The bot adds the signature to the PR. After the code commit, the bot marks the PR ready and turns on auto-merge, as for two-way work. The required CI job `door-gate` in the pinned workflow of `sequeless-build` decides if the PR can merge. It applies the door rules to the diff. For one-way work, it verifies the signature with the public key of the owner, which is in a protected path. It also verifies that the spec files at the head of the PR are the same as the files at the signed SHA. The check is a CI job, not a commit status from the bot, because branch protection can require that GitHub Actions is the source of a check. Any account with write access can post a commit status. One-way items wait in the queue until this slice works. Question: is approval from a phone safe and fast?
 - **S5. Formal checks.** Add the kinds `jml` and `tla`. Try them on one critical decision class. The gate rejects JML text in a Java file from the agent, because `assume` can hide an error. Each formal check has a broken example that must fail. Question: does the owner understand a contract quickly enough to approve it?
 
@@ -321,7 +329,6 @@ The owner did not decide these items. Each one is a proposal.
 
 ## Later
 
-- opencode and Ollama through Tailscale for small tasks.
 - Full policy rules for migrations, public Java types and release files. S3 has only the allowlist.
 - Blockers between items.
 - Library repositories, where each change needs a release that the owner merges.
