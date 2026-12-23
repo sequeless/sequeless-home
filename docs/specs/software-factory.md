@@ -154,7 +154,7 @@ A spec is a directory. It is the first commit of a draft PR. The code is the sec
 
 ```text
 docs/specs/<name>/
-  README.md        Markdown: why, what, limits, rollback. One page maximum.
+  README.md      Markdown: why, what, limits, rollback. One page maximum.
   formal/        Contracts and models. Optional, from slice S5.
 <target path>    Each acceptance test, at the path where the build runs it.
 ```
@@ -250,13 +250,13 @@ This slice builds no code from a spec. The owner can already give the small spec
 | Place | It holds | Why |
 |---|---|---|
 | Public sub-issues | The text of each item and the comments of the owner | GitHub sends alerts, and the owner can comment from a phone. |
-| Private GitHub Project | The order of all sub-issues and PRs, the pins, and a `Status` field that shows the item state | The order stays private, and one place holds it. The owner sees the queue on GitHub, also from a phone. |
+| Private GitHub Project | The order of all sub-issues and PRs, the pins, and a `Factory state` field that shows the item state | The order stays private, and one place holds it. The owner sees the queue on GitHub, also from a phone. |
 | Private page | The passkey signature and the stop switch | These need Tailscale and a passkey. |
 
 - Each new issue starts a new order. After the factory creates sub-issues, it starts the new order itself. It does not wait for the events of the sub-issues, because the factory ignores events from the bot. A new order creates no issues, so it cannot start a loop.
 - The agent orders only the items that are not pinned. The owner can unpin an item.
 - Only the owner and the bot have access to the Project. Thus, each move that the bot did not make is a move by the owner, and it pins the item. A `Pinned` field shows the pin. The owner clears the field to unpin.
-- The factory learns about moves by comparing the Project with the last order that the bot wrote, once an hour.
+- The factory learns about moves by comparing the Project with the last order that the bot wrote, before each Project write and once an hour.
 - The Project shows the state. SQLite keeps the state that the factory uses, and the attempts. If they do not agree, SQLite is correct, and the factory writes the Project again.
 - An item in a slot does not move.
 - The order gives no permission. The author ID, the door rules and the passkey do.
@@ -301,13 +301,15 @@ An item gets the number of attempts in the settings for each state with a slot. 
 
 - the run timeout, by default 60 minutes
 - the numeric GitHub IDs of the authors
-- `sequeless-home`
+- the label `factory` on `sequeless-home`
 - the bot account, with a fine-grained token for the intake and target repositories
 - the Tailscale name of the private page
 - a private GitHub Project, with access only for the owner and the bot
 - a repository webhook on `sequeless-home` for `issues` and `issue_comment` events, to the receiver.
 
 The S1 detail, with its work items, is in `docs/specs/software-factory/S1/README.md`.
+
+Two exceptions were accepted by the owner. Agent-written acceptance tests run in the target repository's CI, with the secrets that CI inherits (owner, 2026-12-22). Implementing sessions push with the owner's git credentials, and the owner reviews and merges each pull request (owner, 2026-12-23). The Intent limit on agents concerns the factory's runtime agents, and these exceptions do not change it.
 
 ## Next
 

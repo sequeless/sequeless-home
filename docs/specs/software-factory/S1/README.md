@@ -47,16 +47,16 @@ checks:
 4. In the Tailscale admin console, enable MagicDNS and HTTPS certificates. Write the access policy: the grant from `autogroup:member` to `tag:factory` on TCP 443, the grant from `tag:factory` to `tag:llm-proxy` on TCP 11434, the `funnel` attribute for `tag:factory`, the tag owners, and a test for each grant. Remove the allow-all rule for tagged nodes only. Pre-approve tagged devices, or approve `factory-host` when it first joins. Add a second tailnet login (a shared device or a test user) for the DEPLOY-1 access check.
 5. Create two reusable, tagged, non-ephemeral auth keys with a 90-day expiry. Add the instance key to Secret Manager as a new version with `factory-gcp up --tailscale-key-file <file>` (mode 600). Put the home key in `infra/llm-proxy/.env` (mode 600) as `TS_AUTHKEY=<key>`. Renew both keys before they expire.
 6. Create the bot account, and have an org owner approve one fine-grained token for it: contents, issues and pull requests (write) on `sequeless-home` and `sequeless-prototype`, and organization Projects (write), with no administration permission. Store the token with `factory-gcp up --github-token-file <path>` (mode 600). Run one test write to a Project item. If the write is refused, the default applies: the factory keeps the order in SQLite and comments on the parent.
-7. Create the organization Project with the text fields `Pinned` and `Status`. Only the owner and the bot are members.
+7. Create the organization Project with the text fields `Pinned` and `Factory state`. Only the owner and the bot are members.
 8. After the first deploy, add a repository webhook on `sequeless-home` with the payload URL `https://factory-host.<tailnet>.ts.net:8443/webhook`, content type `application/json`, the events `Issues` and `Issue comments`, and the secret from `factory-webhook-secret`, pasted into GitHub and not saved to a file.
 
 ### Work items
 
-- **CORE-1.** The TypeScript package type-checks and tests on the Node major in `factory/.nvmrc`, with the contracts of section 5, and an in-memory double for each port.
+- **CORE-1.** The TypeScript package type-checks and tests on the Node major in `factory/.nvmrc` and an in-memory double for each port.
 - **GCP-1.** `infra/gcp/factory-gcp` has five subcommands: `up`, `status`, `deploy`, `stop` and `resume`.
 - **HOME-1.** On the owner's Mac, compose project `llm-proxy` runs a Tailscale node, `llm-proxy`, with `tag:llm-proxy`, and a forwarder.
 - **INTAKE-1.** The receiver is a service on the factory instance, reached through Tailscale Funnel (owner, 2026-12-22).
-- **TRACK-1.** `createTracker` implements the `Tracker` port (5.4) with the GitHub REST and GraphQL APIs: sub-issues, the Project rows, the draft PR, comments, and the open-issue list.
+- **TRACK-1.** `createTracker` implements the `Tracker` port with the GitHub REST and GraphQL APIs: sub-issues, the Project rows, the draft PR, comments, and the open-issue list.
 - **ORDER-1.** Pure functions that split an issue into sub-issue titles and bodies, order the queue around pins, and detect owner moves.
 - **AGENT-1.** `createOpencodeAgent` runs one agent task in a runner container.
 - **EGRESS-1.** A reverse proxy and the runner's only route.
@@ -73,7 +73,7 @@ S1 uses four states, and these transitions are the only ones it makes.
 | (none) | queued | the sub-issues exist (their `subNodeId` is stored), and the order is written | no | 0 |
 | queued | spec | the top `queued` item is taken, a slot is free, and no STOP file exists | yes | unchanged |
 | spec | queued_for_build | the draft PR is open (ORCH-1 step 9) | no | unchanged |
-| spec | queued | the run returned `killed`, or startup recovery found the item in `spec` | no | not charged |
+| spec | queued | the run returned `killed`, the model endpoint was unreachable, or startup recovery found the item in `spec` | no | not charged |
 | spec | queued | the run returned `timeout` or `error`, the spec failed validation, or a tracker or store call threw in the spec path, and attempts are below `attempts` | no | +1 |
 | spec | blocked | the same failures, and attempts reached `attempts`; one comment on the sub-issue | no | +1 |
 | spec | blocked | `ciAccepted` is not `true` (ORCH-1 step 9); one comment on the sub-issue | no | unchanged |
