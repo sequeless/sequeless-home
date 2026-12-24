@@ -214,19 +214,42 @@ The `kind` field keeps the format open. A new tool adds a new kind and does not 
 
 **Question that this slice answers.** Do the order and the spec of the agent need few corrections from the owner?
 
-**Door:** two-way. Stop the instance and close the sub-issues and PRs. **Exposure:** only the owner uses it.
+**Door:** two-way. Stop the instance and close the sub-issues and PRs. **Exposure:** preview (only the owner uses it).
 
 This slice builds no code from a spec. The owner can already give the small spec to Claude Code by hand, so the slice is useful without S3.
 
 **Acceptance items**
 
-| Item | Check |
-|---|---|
-| **S1-A1.** One issue gives one set of sub-issues and one new order of the queue, and the same event twice gives the same result. | test |
-| **S1-A2.** Nothing starts for an event with an incorrect secret, an author who is not on the list, the bot as author, or no label `factory`, and the factory ignores comments from other accounts; the receiver accepts `issue_comment` events, which include comments on pull requests. | test |
-| **S1-A3.** The private Project shows the global queue, a move by the owner pins the item, a new order keeps all pins, and a request that lacks the owner's identity header, or that carries another login, gets no private page. | test |
-| **S1-A4.** The factory takes the top item only when a slot is open, and it opens one draft PR with only the spec commit, in the format of the spec. | test |
-| **S1-A5.** The runner has no credential and can connect only to the egress proxy; the stop switch stops the running containers and prevents new runs; and the run timeout stops a run. | test |
+The checks use the format of **Spec format**. Each test target is a test file in `sequeless-factory`.
+
+```yaml
+slice: s1-one-issue-queue
+repository: sequeless-factory
+door: two-way
+exposure: preview
+rollback: "Stop the instance; close the sub-issues and draft PRs."
+checks:
+  - id: S1-A1
+    says: "One issue gives one set of sub-issues and one new order of the queue, and the same event twice gives the same result."
+    kind: test
+    targets: [factory/test/order/split.test.ts, factory/test/tracker/tracker.test.ts, factory/test/orchestrator/orchestrator.test.ts]
+  - id: S1-A2
+    says: "Nothing starts for an event with an incorrect secret, an author who is not on the list, the bot as author, or no label `factory`, and the factory ignores comments from other accounts; the receiver accepts `issue_comment` events, which include comments on pull requests."
+    kind: test
+    targets: [factory/test/intake/rules.test.ts, factory/test/intake/receiver.test.ts, factory/test/intake/poll.test.ts, factory/test/orchestrator/orchestrator.test.ts]
+  - id: S1-A3
+    says: "The private Project shows the global queue, a move by the owner pins the item, a new order keeps all pins, and a request that lacks the owner's identity header, or that carries another login, gets no private page."
+    kind: test
+    targets: [factory/test/order/pins.test.ts, factory/test/order/queue.test.ts, factory/test/tracker/tracker.test.ts, factory/test/page/page.test.ts, factory/test/orchestrator/orchestrator.test.ts]
+  - id: S1-A4
+    says: "The factory takes the top item only when a slot is open, and it opens one draft PR with only the spec commit, in the format of the spec."
+    kind: test
+    targets: [factory/test/tracker/tracker.test.ts, factory/test/orchestrator/orchestrator.test.ts]
+  - id: S1-A5
+    says: "The runner has no credential and can connect only to the egress proxy; the stop switch stops the running containers and prevents new runs; and the run timeout stops a run."
+    kind: test
+    targets: [factory/test/agent/isolation.test.ts, factory/test/egress/proxy.test.ts, factory/test/page/page.test.ts, factory/test/orchestrator/orchestrator.test.ts]
+```
 
 **Structure**
 
@@ -241,9 +264,25 @@ This slice builds no code from a spec. The owner can already give the small spec
 - The factory uses the issue text from the `opened` event. An edit has an effect only on an issue that the owner opened (the issue's author ID is on the author list), because other accounts with write access can edit an issue.
 - GitHub does not send a failed event again automatically. Thus, each hour the factory reads the open issues and comments in `sequeless-home` and compares them with SQLite. It processes each one that it did not see. This needs only read access, not access to webhook settings.
 - The runner reads issues and comments as text that is not trusted. The page shows all text from an issue or an agent as plain text.
-- The bot account opens the sub-issues and the PRs, It is a machine user. It uses a fine-grained personal access token for `sequeless-home` and each target repository, with only these permissions: contents, issues and pull requests (write). For the organization: Projects (write). The S1 token has no administration permission; the S2 gate check adds it. If a Project write is refused, the order stays in SQLite, and each parent gets a comment. The token has an expiry date, and the owner renews it. The token stays in the orchestrator.
+- The bot account opens the sub-issues and the PRs. It is a machine user. It uses a fine-grained personal access token for `sequeless-home` and each target repository, with only these permissions: contents, issues and pull requests (write). For the organization: Projects (write). The S1 token has no administration permission; the S2 gate check adds it. If a Project write is refused, the order stays in SQLite, and each parent gets a comment. The token has an expiry date, and the owner renews it. The token stays in the orchestrator.
 - A comment from the owner on a sub-issue changes the item only when the item is blocked, and then the item goes back to the queue. A comment on a draft PR changes nothing in S1. A changed spec has a new SHA, and an old signature does not apply to it.
 - The program is in a new public repository, `sequeless-factory`.
+
+**Work items**
+
+Each item is one agent's job, in the new repository `sequeless-factory`.
+
+- **CORE-1.** The TypeScript package type-checks and tests on the Node major in `factory/.nvmrc` and an in-memory double for each port.
+- **GCP-1.** `infra/gcp/factory-gcp` has five subcommands: `up`, `status`, `deploy`, `stop` and `resume`.
+- **HOME-1.** On the owner's Mac, compose project `llm-proxy` runs a Tailscale node, `llm-proxy`, with `tag:llm-proxy`, and a forwarder.
+- **INTAKE-1.** The receiver is a service on the factory instance, reached through Tailscale Funnel (owner, 2026-12-22).
+- **TRACK-1.** `createTracker` implements the `Tracker` port with the GitHub REST and GraphQL APIs: sub-issues, the Project rows, the draft PR, comments, and the open-issue list.
+- **ORDER-1.** Pure functions that split an issue into sub-issue titles and bodies, order the queue around pins, and detect owner moves.
+- **AGENT-1.** `createOpencodeAgent` runs one agent task in a runner container.
+- **EGRESS-1.** A reverse proxy and the runner's only route.
+- **PAGE-1.** A page on port 8088 that shows the queue as plain text, only to the owner.
+- **ORCH-1.** The process that joins the adapters and runs S1: startup recovery, a durable intake queue, a worker that decides and handles each event, the spec runs with their attempts and run timeout, the STOP file, and the hourly reconcile.
+- **DEPLOY-1.** One compose project on the instance runs the orchestrator, the page and the egress proxy.
 
 **Where the items live**
 
@@ -277,16 +316,36 @@ SQLite keeps the state of each item. Only the states with a slot use a slot.
 | blocked | no | queued, when the owner comments or moves the item |
 | merged | no | |
 
-An item gets the number of attempts in the settings for each state with a slot. Then it goes to `blocked`, the factory comments on the sub-issue, and the slot opens. S1 uses only `queued`, `spec`, `blocked` and `queued for build`.
+An item gets the number of attempts in the settings for each state with a slot. Then it goes to `blocked`, the factory comments on the sub-issue, and the slot opens. S1 uses four states, and these transitions are the only ones it makes:
+
+| From | To | When | Slot | Attempts |
+|---|---|---|---|---|
+| (none) | queued | the sub-issues exist, and the order is written | no | 0 |
+| queued | spec | the top `queued` item is taken, a slot is free, and no STOP file exists | yes | unchanged |
+| spec | queued_for_build | the draft PR is open | no | unchanged |
+| spec | queued | the run returned `killed`, the model endpoint was unreachable, or startup recovery found the item in `spec` | no | not charged |
+| spec | queued | the run returned `timeout` or `error`, the spec failed validation, or a tracker or store call threw in the spec path, and attempts are below `attempts` | no | +1 |
+| spec | blocked | the same failures, and attempts reached `attempts`; one comment on the sub-issue | no | +1 |
+| spec | blocked | `ciAccepted` is not `true`; one comment on the sub-issue | no | unchanged |
+| blocked | queued | the owner comments on the sub-issue, or moves the item in the Project | no | reset to 0 |
+
+Not used in S1: `awaiting_signature`, `build`, `gates`, `ready`, `merged`. A `queued_for_build` item waits for S3.
 
 **Settings**
 
-| Setting | Default |
+The settings file is one JSON object. The owner values are set in the local settings file and are never committed.
+
+| Setting | Value |
 |---|---|
-| Slots, the number of items that run at the same time | 1 |
-| Authors whose issues start work | The owner |
-| Run timeout | 60 minutes |
-| Attempts before an item goes to `blocked` | 1 |
+| `org` | `sequeless` (committed default) |
+| `intakeRepo` | `sequeless/sequeless-home` (committed default) |
+| `targetRepo` | `sequeless/sequeless-prototype` (committed default) |
+| `label` | `factory` (committed default) |
+| `slots` | 1 (committed default): the number of items that run at the same time |
+| `attempts` | 1 (committed default): the attempts of an item before it goes to `blocked` |
+| `runTimeoutMin` | 60 (committed default): the run timeout, in minutes; the orchestrator stops a run after it |
+| `model` | `qwen-agent:latest` (committed default; the owner may override it in the local file) |
+| `ownerLogin`, `authorIds`, `botId`, `projectNumber`, `ollamaBase` | owner values, set in the local file |
 
 **Decisions that this slice delays**
 
@@ -297,17 +356,18 @@ An item gets the number of attempts in the settings for each state with a slot. 
 | Agent | opencode with Ollama | Claude Code |
 | Check | JUnit, from S3 | OpenJML, TLC, Playwright, OpenAPI |
 
-**Before the work starts, the owner gives:**
+**Owner steps**
 
-- the run timeout, by default 60 minutes
-- the numeric GitHub IDs of the authors
-- the label `factory` on `sequeless-home`
-- the bot account, with a fine-grained token for the intake and target repositories
-- the Tailscale name of the private page
-- a private GitHub Project, with access only for the owner and the bot
-- a repository webhook on `sequeless-home` for `issues` and `issue_comment` events, to the receiver.
+Before the work starts, the owner does steps 1 to 3. The other steps come before the live checks.
 
-The S1 detail, with its work items, is in `docs/specs/software-factory/S1/README.md`.
+1. Create the public repository `sequeless/sequeless-factory`, push one empty commit to `main` (`git commit --allow-empty -m "chore: init"`), and set rebase as the only merge method.
+2. Create the label `factory` on `sequeless-home`. The INTAKE-1 live check needs it.
+3. Put the owner values in two local files that are never committed: the git-ignored `factory/config/settings.local.json`, and `$HOME/.config/factory/owner-values.txt` (mode 600, in a directory of mode 700). Record the name of homelab's Tailscale container as `HOMELAB_TS_CONTAINER`. Every live check needs them.
+4. In the Tailscale admin console, enable MagicDNS and HTTPS certificates. Write the access policy: the grant from `autogroup:member` to `tag:factory` on TCP 443, the grant from `tag:factory` to `tag:llm-proxy` on TCP 11434, the `funnel` attribute for `tag:factory`, the tag owners, and a test for each grant. Remove the allow-all rule for tagged nodes only. Pre-approve tagged devices, or approve `factory-host` when it first joins. Add a second tailnet login (a shared device or a test user) for the DEPLOY-1 access check.
+5. Create two reusable, tagged, non-ephemeral auth keys with a 90-day expiry. Add the instance key to Secret Manager as a new version with `factory-gcp up --tailscale-key-file <file>` (mode 600). Put the home key in `infra/llm-proxy/.env` (mode 600) as `TS_AUTHKEY=<key>`. Renew both keys before they expire.
+6. Create the bot account, and have an org owner approve one fine-grained token for it: contents, issues and pull requests (write) on `sequeless-home` and `sequeless-prototype`, and organization Projects (write), with no administration permission. Store the token with `factory-gcp up --github-token-file <path>` (mode 600). After step 7, run one test write: create a draft item titled `factory test write` in the Project, set its fields, then delete it. If the write is refused, the default applies: the factory keeps the order in SQLite and comments on the parent.
+7. Create the organization Project with the text fields `Pinned` and `Factory state`. Only the owner and the bot are members.
+8. After the first deploy, add a repository webhook on `sequeless-home` with the payload URL `https://factory-host.<tailnet>.ts.net:8443/webhook`, content type `application/json`, the events `Issues` and `Issue comments`, and the secret from `factory-webhook-secret`, pasted into GitHub and not saved to a file.
 
 Two exceptions were accepted by the owner. Agent-written acceptance tests run in the target repository's CI, with the secrets that CI inherits (owner, 2026-12-22). Implementing sessions push with the owner's git credentials, and the owner reviews and merges each pull request (owner, 2026-12-23). The Intent limit on agents concerns the factory's runtime agents, and these exceptions do not change it.
 
