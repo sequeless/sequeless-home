@@ -5,7 +5,7 @@
 - Published as: the npm package `@sequeless/mcp`, in the `@sequeless` npm organization.
 - Language: TypeScript on Node.js.
 - Serves: hosts that speak the Model Context Protocol (MCP), such as Claude Code.
-- Depends on: [Hydra Operations in sequeless-prototype](prototype-hydra-operations.md). The prototype does not list operations yet.
+- Depends on: [Hydra Operations in sequeless-prototype](prototype-hydra-operations.md). It is implemented in [pull request 368](https://github.com/sequeless/sequeless-prototype/pull/368), not merged yet.
 - Repository setup: [sequeless-mcp repository setup](sequeless-mcp-repository-setup.md).
 
 ## Goal
@@ -22,7 +22,7 @@ The package also has one command line command, `init`, that adds the server to a
 
 ## Terms
 
-The terms follow `GLOSSARY.md` in `sequeless-prototype`. This spec adds three.
+The terms follow `GLOSSARY.md` in `sequeless-home`. This spec adds three.
 
 **MCP server**: the program this repository builds. An MCP host calls its tools. Toward the Sequeless API it acts as an HTTP client. Earlier drafts called it the MCP client.
 
@@ -66,7 +66,7 @@ A catalogue entry holds the name, title, description, method, template, template
 
 The prerequisite spec forbids a template variable and a body key with the same name. An operation that breaks this rule is left out of the catalogue. The MCP server logs a warning.
 
-The catalogue is cached. It is built again when its time to live ends, or when a tool names an operation the catalogue does not hold. A second miss is an error. The Ontology can change while the MCP server runs, so the cache must not live for the whole process.
+The catalogue is cached. It is built again when its time to live ends, or when a tool names an operation the catalogue does not hold. A second miss is an error. A catalogue built from a response with `Cache-Control: no-store` is not cached, because the API sends that header when a fault left the operations out. The Ontology can change while the MCP server runs, so the cache must not live for the whole process.
 
 ## Tool 1: `discover_operations`
 
@@ -185,7 +185,7 @@ Steps:
 1. Look up the operation. On a miss, build the catalogue again once.
 2. Split `input`. Keys that are template variables fill the template. The other keys form the body.
 3. Return an error that names the key when a required variable is missing. Do the same for a key that is neither a variable nor a property of the expected class. Do no other validation.
-4. Expand the template (RFC 6570 level 4) and send the request with the operation's method. Send `Accept: application/ld+json, application/json;q=0.9`, and `Content-Type: application/json` when there is a body. Send `Authorization` when it is configured.
+4. Expand the template (RFC 6570 level 4) and send the request with the operation's method. Send `Accept: application/ld+json, application/json;q=0.9`, and `Content-Type: application/json` when there is a body. Send `Authorization` when a token is configured and the request goes to the origin of the configured entry point. Never send it to another origin.
 5. Shape the result.
 
 Output for a success:
@@ -225,7 +225,7 @@ Output for a failure, with `isError: true`:
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
 | `SEQUELESS_API_ENTRYPOINT` | yes | none | The entry point URL, for example `http://localhost:8080/api/entrypoint`. |
-| `SEQUELESS_API_TOKEN` | no | none | Sent as `Authorization: Bearer <token>`. The prototype serves anonymous requests today. |
+| `SEQUELESS_API_TOKEN` | no | none | Sent as `Authorization: Bearer <token>`, only to the origin of the entry point. The prototype serves anonymous requests today. |
 | `SEQUELESS_MCP_CATALOGUE_TTL` | no | `300` | Seconds before the catalogue is built again. |
 | `SEQUELESS_MCP_TIMEOUT` | no | `30` | Seconds before one HTTP request times out. |
 | `SEQUELESS_MCP_MAX_RESULT_BYTES` | no | `262144` | The largest result passed to the model. |
@@ -312,7 +312,7 @@ A second transport, such as streamable HTTP, is a new folder under `src/adapters
 ## Tests
 
 - `src/core`: unit tests against fixture documents. The fixtures are real `/api/entrypoint` and `/api/doc` output from the prototype, refreshed by a script. Cases: each `xsd` range, a nested class, a `hydra:Link`, a cycle, a name clash, a missing variable, an unknown key, an unknown operation, a relative and an absolute base, `@` key removal at depth, and problem shaping.
-- `src/adapters/http`: tests against a local `node:http` server. Cases: the `Link` header, the body fallback, a problem document, a timeout and a body over the limit.
+- `src/adapters/http`: tests against a local `node:http` server. Cases: a token that is not sent to another origin, the `Link` header, the body fallback, a problem document, a timeout and a body over the limit.
 - `src/adapters/mcp`: an in-memory MCP client lists the three tools and calls each one against a stub API. A test checks that no tool output holds a URL, a method name or a Hydra term.
 - `src/install`: a new file, a merge that keeps `${VAR}` text, a name clash with and without `--force`, and invalid JSON.
 - An end-to-end test against a running prototype is a later step. It needs the prerequisite on `main`.

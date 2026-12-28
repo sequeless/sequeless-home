@@ -1,10 +1,21 @@
 # Hydra Operations in sequeless-prototype
 
-- Status: proposed
+- Status: implemented in sequeless-prototype [pull request 368](https://github.com/sequeless/sequeless-prototype/pull/368), not merged yet. ADR 0002 there records this design, and ADR 0004 revises it. Where this page and those records differ, the records win.
 - Repository: `sequeless-prototype`, module `sequeless-app`, package `org.sequeless.app.rest.hydra`.
 - Read at: `4ac9c2e`.
 - Builds: the Operations part of DR-37 decision (c).
 - Needed by: `sequeless-mcp.md`. The MCP client finds every operation through this change.
+
+## What changed since this page
+
+ADR 0004 (`docs/adr/0004-hydra-operations-production-decisions.md` in `sequeless-prototype`) revises the design below in these places:
+
+- Discovery IRIs, templates and the `Link` target follow `sequeless.api.base-iri`, like object `@id`.
+- Every property of a request class is `hydra:writable: true` and `hydra:readable: false`.
+- The Browse template also has `facets`.
+- Each object collection carries `hydra:search`, with the same template as `T.browse`. This settles open question 2.
+- Each property of `api:T.Properties` carries `api:multiple`: `true` means send a list, `false` means send a bare scalar. The server refuses the other form.
+- The link property IRIs stay in `api:`. This settles open question 1.
 
 ## Goal
 
@@ -53,7 +64,7 @@ The entry point gains a second type and one key per link. A single `@type` and a
 
 ```json
 {
-  "@context": { "hydra": "http://www.w3.org/ns/hydra/core#", "api": "https://sequeless.dev/ns/api#", "...": "..." },
+  "@context": { "hydra": "http://www.w3.org/ns/hydra/core#", "api": "https://sequeless.org/ns/api#", "...": "..." },
   "@id": "/api/entrypoint",
   "@type": ["hydra:Resource", "api:EntryPoint"],
   "hydra:title": "Sequeless API",
@@ -101,7 +112,7 @@ A mapping for a query variable has `hydra:required: false`. Each mapping has an 
         "hydra:description": "Replaces the properties of a Project. Send the version you read.",
         "hydra:method": "PUT",
         "hydra:expects": { "@id": "api:Project.EditRequest" },
-        "hydra:returns": { "@id": "https://sequeless.dev/ns/ref#Project" },
+        "hydra:returns": { "@id": "https://sequeless.org/ns/ref#Project" },
         "hydra:possibleStatus": [
           { "@type": "hydra:Status", "hydra:statusCode": 409, "hydra:title": "The version is stale." }
         ]
@@ -148,7 +159,7 @@ A request property has `@type` `rdf:Property` and its range is a class in the sa
 | `APPT/HydraOperationsEndToEndTest.java` | new |
 | `docs/overview/contracts/rest-api.md` | edit: the Discovery documents section |
 | `docs/adr/0002-hydra-operations-through-entry-point-links.md` | new |
-| `GLOSSARY.md` | edit: add Operation |
+| `GLOSSARY.md` in `sequeless-home` | edit: add Operation |
 
 The mapper stays pure: no Spring, Jackson or Jena types. `HydraArchitectureTest` keeps passing unchanged.
 
@@ -170,6 +181,8 @@ ADR 0002 records three choices:
 Reversal: remove the links and the extra classes. No data changes.
 
 ## Open questions
+
+Both are settled. See "What changed since this page".
 
 1. Should the link property IRIs live in `api:` or in the ontology namespace of each type?
 2. Should Browse also be announced as `hydra:search` on the collection, to match DR-37 more closely? It would duplicate `T.browse`.
