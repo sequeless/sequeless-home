@@ -3,7 +3,7 @@
 - Status: draft, for review
 - New repository: `sequeless/sequeless-mcp`, published as `@sequeless/mcp`.
 - Builds on: the proposal [sequeless-mcp](sequeless-mcp.md) and the proposed [repository setup](sequeless-mcp-repository-setup.md). Both are proposed, not accepted. This page does not replace them. It records what a plain JavaScript prototype taught, as decisions on top of them. Where it differs from the proposal, this page wins and the table in "Changes to the proposal" says so.
-- Depends on: the production Hydra operations spec, drafted in a separate pull request. This page does not restate it. The prerequisite for the prototype is [Hydra Operations in sequeless-prototype](prototype-hydra-operations.md).
+- Depends on: the production Hydra operations, recorded in ADR 0004 (`docs/adr/0004-hydra-operations-production-decisions.md`) in sequeless-prototype [pull request 368](https://github.com/sequeless/sequeless-prototype/pull/368), not merged yet. This page does not restate them. The prerequisite for the prototype is [Hydra Operations in sequeless-prototype](prototype-hydra-operations.md).
 - Prototype: branch `prototype/mcp-hydra-operations` of `sequeless-prototype`, draft pull request 349. Plain JavaScript, three tools, no `init`. It is read, not reused: the production package is a rewrite.
 
 ## Goal
@@ -49,7 +49,8 @@ Ship `@sequeless/mcp` with the three tools of the proposal: `discover_operations
   - `{x}` and `{x,y}`: a missing variable is skipped, with its comma. A required variable that is missing was already an error before expansion.
   - `{?x,y}`: each present variable gives `name=value`, joined by `&`, behind one `?`. When none is present, nothing is appended, not even the `?`.
   - A value is a string, a number or a boolean, turned into text. An object or an array is an error that names the key. An empty string is present: it gives `x=`.
-- **Test.** A table test with these rows at least: the three forms; a missing variable; a space, `/`, `?`, `#`, `&`, `%`, a non-ASCII letter and each of `! ' ( ) *` in a value; a relative prefix with a base path; an absolute prefix; and the proof that the braces of the template are never percent-encoded.
+- **Dot segments.** A template variable whose value is `.` or `..` is an error that names the key. A URL parser removes such a segment, encoded or not, so the request would reach another address.
+- **Test.** A table test with these rows at least: the three forms; the values `.` and `..`; a missing variable; a space, `/`, `?`, `#`, `&`, `%`, a non-ASCII letter and each of `! ' ( ) *` in a value; a relative prefix with a base path; an absolute prefix; and the proof that the braces of the template are never percent-encoded.
 
 ### 4. Expanded JSON-LD: read through helpers
 
@@ -58,19 +59,21 @@ Ship `@sequeless/mcp` with the three tools of the proposal: `discover_operations
 - **Rule.** No other file contains the text `@value`, `@id` or `@type`. ESLint's `no-restricted-syntax` forbids those string literals outside `jsonld.ts` and its test.
 - **Reason.** The format has one wrapper rule. Keeping it in one file means a change of processor, or of the way lists are expanded, touches one place.
 
-### 5. Value schemas: `anyOf` scalar or array
+### 5. Value schemas: the form that `api:multiple` gives
 
-- **The problem.** The Hydra surface does not say whether a property takes one value or many. An expanded document cannot show it either, because every property is an array.
-- **Decision.** Inside the `properties` object of an input, each property's schema is `{"anyOf": [<scalar schema>, {"type": "array", "items": <scalar schema>}]}`. The `description` goes on the outer object. A `format` goes in the scalar schema. A nested object property gets the same pair.
-- **Envelope keys keep plain schemas.** The template variables (`id`, `version`, the query variables) and the envelope keys of the expected class sit at the top of the input and keep `{"type": "string"}` or `{"type": "integer"}`, as in the proposal. The server knows their cardinality.
+- **The problem.** The server takes a list for a property that allows more than one value and a bare scalar for one that does not. It refuses the other form.
+- **Decision.** Each property of `api:T.Properties` carries `api:multiple`. Inside the `properties` object of an input, `true` gives `{"type": "array", "items": <scalar schema>}` and `false` gives `<scalar schema>`. A `format` goes in the scalar schema.
+- **No marker.** When a property carries no `api:multiple`, its schema is `{"anyOf": [<scalar schema>, {"type": "array", "items": <scalar schema>}]}`, because the package cannot tell.
+- **Envelope keys keep plain schemas.** The template variables (`id` and the query variables) and the envelope keys of the expected class (`version`, `expectedVersion`) sit at the top of the input and keep `{"type": "string"}` or `{"type": "integer"}`, as in the proposal. The server knows their cardinality.
 - **Values pass through unchanged.** The package does not wrap a scalar in an array, unwrap an array, or coerce a type. It sends what the model sent. The server validates, as the proposal says.
-- **Reason.** A model that is told "string or list of strings" can pick right for any property without the package guessing. The cost is a larger schema, which is acceptable.
+- **Reason.** The schema then shows the one form the server accepts, so a model does not spend a call to find out.
+- **Test.** One property with `api:multiple: true`, one with `false` and one without the marker.
 
 ### 6. No HTTP in tool input
 
 - **Rule.** No tool input schema exposes `method`, `url`, `path`, `template`, `header`, `headers` or `status` as a property name. This holds for the three tools and for every schema `describe_operation` builds.
 - **Scope.** The check covers the keys the package writes itself: the tool inputs, the output envelope of `describe_operation`, and the top-level keys of a built input (template variables and expected class envelope keys). It does not cover the names of Ontology properties under `properties`: those are data, and an Ontology may legitimately have a property called `status`. See open question 3.
-- **Variables.** An operation whose template variable or envelope key is on the list is left out of the catalogue with a warning, like a name clash. The production Hydra operations spec carries the same rule so the case never arises.
+- **Variables.** An operation whose template variable or envelope key is on the list is left out of the catalogue with a warning, like a name clash. The API does not promise to avoid these names, so the package makes the check itself.
 - **Tool output may contain small leaks.** The proposal's test that no output holds a URL, method or Hydra term is relaxed to: no tool *input schema* and no tool *description* holds one. Outputs are shaped as the proposal says (the `@` keys, and `type`, `status` and `instance` of a problem, are removed) but are not scanned. Data values may hold anything the user stored, including text that looks like a URL.
 - **Test.** The in-memory client lists the tools and walks each `inputSchema`, and walks the `input` of `describe_operation` for every operation of the fixture, and fails on a denied key at the scoped levels. A second test builds an operation with a variable called `url` and asserts it is absent from the catalogue.
 
@@ -79,9 +82,9 @@ Ship `@sequeless/mcp` with the three tools of the proposal: `discover_operations
 - **The prototype's bug.** It exits as soon as stdin closes, even while a `call_operation` is waiting on the API. The host gets no answer to a request it sent before closing.
 - **Decision.** On stdin close the server stops accepting requests and waits for every request already accepted, then closes and exits with code 0.
 - **How.** The adapter wraps each request handler so that its promise is held in a set until it settles. Shutdown awaits `Promise.allSettled` on that set. This does not depend on the SDK waiting for itself. The process never calls `process.exit` while the set is not empty. It sets `process.exitCode` and lets the event loop drain.
-- **Bound.** The wait is bounded by the HTTP timeout plus five seconds, so a request cannot hold the process open forever. At the bound, the process exits with code 1 and a line on standard error. Because each HTTP call already has `SEQUELESS_MCP_TIMEOUT`, no new setting is needed.
+- **Bound.** One tool call makes at most five HTTP requests in turn: two to build the catalogue, two to build it again after a miss, and the call itself. The wait is therefore bounded by five times `SEQUELESS_MCP_TIMEOUT` plus five seconds. Each HTTP request has its own timeout, so the bound is reached only when a handler never settles. The process then exits with code 1 and a line on standard error. No new setting is needed.
 - **Signals.** `SIGTERM` and `SIGINT` follow the same path as stdin close.
-- **Test.** Start the built `bin` as a child process against a stub API whose answer is delayed by 300 ms. Send a `tools/call`, close stdin at once, and assert that the response arrives on stdout and that the exit code is 0. A second case delays the stub beyond the bound and asserts exit code 1.
+- **Test.** Start the built `bin` as a child process against a stub API whose answer is delayed by 300 ms. Send a `tools/call`, close stdin at once, and assert that the response arrives on stdout and that the exit code is 0. A second case delays the stub beyond the HTTP timeout and asserts a timeout error on stdout and exit code 0. A unit test of `drain.ts` gives it a promise that never settles and a short bound, and asserts that it reports the failure that leads to exit code 1.
 
 ### 8. The cursor
 
@@ -132,13 +135,20 @@ Ship `@sequeless/mcp` with the three tools of the proposal: `discover_operations
   - Slower start for a contributor who knows JavaScript but not strict TypeScript.
 - **Rejected alternative.** JavaScript with JSDoc types checked by `tsc --checkJs`. It would drop the build step but keep most of the typing cost, and it would fight the declared layer rules and the SDK's types. It is not chosen.
 
+## Kept from the proposal
+
+Two rules of the proposal are easy to lose in a rewrite. Each needs a test.
+
+- **Token.** `Authorization` goes only to the origin of the configured entry point. A template can point at another origin when `sequeless.api.base-iri` is set.
+- **Degraded discovery.** A catalogue built from a response with `Cache-Control: no-store` is not cached. The prototype does not do this yet, so one fault can hide every operation until the catalogue expires.
+
 ## Changes to the proposal
 
 | Place | Proposal or setup says | This page |
 |---|---|---|
 | Template expansion | RFC 6570 level 4, an RFC 6570 library | Three forms, hand-written, no library (3) |
 | Runtime dependencies | MCP SDK, its schema library, JSON-LD processor, RFC 6570 library | `@modelcontextprotocol/server` 2.4.0 and `jsonld` 8.x only (1, 2, 3) |
-| Input shape for a value | `{"type": "string"}` and the like | `anyOf` scalar or array inside `properties`, plain at the envelope (5) |
+| Input shape for a value | `{"type": "string"}` and the like | A list or a scalar inside `properties`, as `api:multiple` says, plain at the envelope (5) |
 | MCP adapter | "The three tools on the MCP TypeScript SDK" | The low-level `Server`, raw JSON Schema, no zod (1) |
 | Tests of the MCP adapter | No output holds a URL, a method or a Hydra term | Input schemas and descriptions only (6) |
 | Error output | `title`, `detail` and extensions | The same, with extensions pinned as a rule and tested (9) |
@@ -163,7 +173,7 @@ These add to the layout of the proposal and keep its dependency rules.
 
 The order of the proposal holds. Two steps change.
 
-1. The production Hydra operations spec is accepted and built in `sequeless-prototype`. This is the same prerequisite, now with its own spec.
+1. The production Hydra operations are merged in `sequeless-prototype` (pull request 368). This is the same prerequisite, now recorded in ADR 0004.
 2. Create `sequeless-mcp` by the repository setup, with `@modelcontextprotocol/server` pinned to 2.4.0 and no `zod`.
 3. `src/core`, with the helpers and the template code first, and their table tests.
 4. `src/adapters/http`.
@@ -186,6 +196,6 @@ The order of the proposal holds. Two steps change.
 3. Property names in the Ontology, such as `status`, may match the list of decision 6. Is it enough that the check stops at the envelope, or should `describe_operation` warn?
 4. When a result is too large and has no array to cut, is an error the right answer, or should the package cut strings, or return a count and ask the model to filter?
 5. Should tools declare an `outputSchema` once the result shapes are stable? It would let hosts validate, and it costs a schema per tool that the SDK enforces.
-6. Is bounding the shutdown by the HTTP timeout plus five seconds right, or should the grace period be its own setting?
-7. Who stops a template with an unsupported form, the production Hydra operations spec or this package? This page does both: the spec forbids it, and the package skips the operation. Is the duplication wanted?
+6. Is the shutdown bound of decision 7 right, or should the grace period be its own setting?
+7. Settled: this package stops a template with an unsupported form, by skipping the operation. ADR 0004 does not forbid such forms, and the templates it describes need only the three supported ones.
 8. The SDK may state its own Node.js floor. If it is above `>=22`, should `engines` follow it? Check at setup.
