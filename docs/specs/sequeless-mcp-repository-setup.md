@@ -36,7 +36,7 @@ Add a ruleset on `main` that requires a pull request and these checks: `CI`, `Co
 | `commitlint.config.mjs` | the same file, unchanged |
 | `.github/workflows/ci.yml`, `codeql.yml`, `pr-title.yml`, `release.yml` | the same four names, see Workflows |
 | `release-please-config.json`, `.release-please-manifest.json` | the same files, with release type `node` |
-| `renovate.json` | the same file, see Renovate |
+| `renovate.json` | the same file with two added package rules, see Renovate |
 | `sonar-project.properties` | the same file, pointed at the `lcov` report |
 | `CODEOWNERS` | the same file, with `/package.json` in place of `/pom.xml` |
 | `CLAUDE.md` | the same file, unchanged |
@@ -209,14 +209,29 @@ Merging a release PR publishes to npm. npm never allows a published version to b
 
 ## Renovate
 
-`renovate.json` extends the organization preset, as every repository does:
+`renovate.json` extends the organization preset, as every repository does, and adds two package rules:
 
 ```json
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>sequeless/sequeless-build"]
+  "extends": ["github>sequeless/sequeless-build"],
+  "packageRules": [
+    {
+      "description": "The MCP SDK is merged by a human, never automerged.",
+      "matchPackageNames": ["@modelcontextprotocol/server"],
+      "automerge": false
+    },
+    {
+      "description": "Do not propose a jsonld major. It is its own issue and PR.",
+      "matchPackageNames": ["jsonld"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    }
+  ]
 }
 ```
+
+`sequeless-mcp-production.md` requires both rules. The MCP SDK is young and its API moves between minor versions, so a person merges each update. A new `jsonld` major changes the one parser the package depends on, so it needs its own evidence.
 
 The preset already automerges patch and minor updates and pins action digests. Two rules belong in the preset in `sequeless-build`, as a follow-up there:
 

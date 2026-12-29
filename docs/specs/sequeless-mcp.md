@@ -5,7 +5,7 @@
 - Published as: the npm package `@sequeless/mcp`, in the `@sequeless` npm organization.
 - Language: TypeScript on Node.js.
 - Serves: hosts that speak the Model Context Protocol (MCP), such as Claude Code.
-- Depends on: [Hydra Operations in sequeless-prototype](prototype-hydra-operations.md). It is implemented in [pull request 368](https://github.com/sequeless/sequeless-prototype/pull/368), not merged yet.
+- Depends on: [Hydra Operations in sequeless-prototype](prototype-hydra-operations.md). It is implemented in [pull request 368](https://github.com/sequeless/sequeless-prototype/pull/368), merged to `main` on 2026-12-29 (UTC).
 - Repository setup: [sequeless-mcp repository setup](sequeless-mcp-repository-setup.md).
 
 ## Goal
@@ -136,7 +136,13 @@ Output:
     }
   },
   "returns": "Project",
-  "outcomes": ["The version is stale."]
+  "outcomes": [
+    "The updated object",
+    "A structural/SHACL validation failure, or a body/If-Match version mismatch",
+    "No such type, or no such object",
+    "The stored object is not at the expected version",
+    "Neither a body version nor an If-Match header was supplied"
+  ]
 }
 ```
 
@@ -165,7 +171,7 @@ Rules for `input`:
 
 The table covers the datatypes that the prototype's context documents map today.
 
-`returns` is the title of the `hydra:returns` class, or `null`. `outcomes` lists the `hydra:title` of each `hydra:possibleStatus` entry, without its code.
+`returns` is the title of the `hydra:returns` class, or `null`. `outcomes` lists the `hydra:title` of each `hydra:possibleStatus` entry, without its code. It includes the successes. The text is for the model to read. It can change, so no code may depend on it.
 
 Tool annotations: `readOnlyHint: true`, `openWorldHint: true`.
 
@@ -209,8 +215,9 @@ Output for a failure, with `isError: true`:
 {
   "ok": false,
   "error": {
-    "title": "Conflict",
-    "detail": "The object is at version 5, not 4."
+    "title": "Stale object version",
+    "detail": "Stale version for ObjectId[value=3f6b2c1e-5a47-4e0b-9c52-8d1f0e7a6b11]: expected 4",
+    "expectedVersion": 4
   }
 }
 ```
@@ -315,11 +322,11 @@ A second transport, such as streamable HTTP, is a new folder under `src/adapters
 - `src/adapters/http`: tests against a local `node:http` server. Cases: a token that is not sent to another origin, the `Link` header, the body fallback, a problem document, a timeout and a body over the limit.
 - `src/adapters/mcp`: an in-memory MCP client lists the three tools and calls each one against a stub API. A test checks that no tool output holds a URL, a method name or a Hydra term.
 - `src/install`: a new file, a merge that keeps `${VAR}` text, a name clash with and without `--force`, and invalid JSON.
-- An end-to-end test against a running prototype is a later step. It needs the prerequisite on `main`.
+- An end-to-end test against a running prototype is a later step. The prerequisite it needs is on `main`.
 
 ## Delivery order
 
-1. `sequeless-prototype`: [Hydra Operations](prototype-hydra-operations.md), as its own issue and PR.
+1. `sequeless-prototype`: [Hydra Operations](prototype-hydra-operations.md). Done in [pull request 368](https://github.com/sequeless/sequeless-prototype/pull/368).
 2. Create `sequeless-mcp` by the [repository setup](sequeless-mcp-repository-setup.md), with an empty `src/core` and a green build.
 3. `src/core`: the catalogue and the input shape builder, with fixture tests.
 4. `src/adapters/http`.

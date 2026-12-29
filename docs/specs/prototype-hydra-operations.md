@@ -1,6 +1,6 @@
 # Hydra Operations in sequeless-prototype
 
-- Status: implemented in sequeless-prototype [pull request 368](https://github.com/sequeless/sequeless-prototype/pull/368), not merged yet. ADR 0002 there records this design, and ADR 0004 revises it. Where this page and those records differ, the records win.
+- Status: implemented in sequeless-prototype [pull request 368](https://github.com/sequeless/sequeless-prototype/pull/368), merged to `main` on 2026-12-29 (UTC). ADR 0002 there records this design, and ADR 0004 revises it. Where this page and those records differ, the records win.
 - Repository: `sequeless-prototype`, module `sequeless-app`, package `org.sequeless.app.rest.hydra`.
 - Read at: `4ac9c2e`.
 - Builds: the Operations part of DR-37 decision (c).
@@ -16,6 +16,11 @@ ADR 0004 (`docs/adr/0004-hydra-operations-production-decisions.md` in `sequeless
 - Each object collection carries `hydra:search`, with the same template as `T.browse`. This settles open question 2.
 - Each property of `api:T.Properties` carries `api:multiple`: `true` means send a list, `false` means send a bare scalar. The server refuses the other form.
 - The link property IRIs stay in `api:`. This settles open question 1.
+- Only the types the caller may BROWSE appear. A read fault gives 200 with the static document, which has no operations, and `Cache-Control: no-store`.
+
+The merged code also groups fire links, which ADR 0004 does not record: transitions of a type that share a name share one link.
+
+One change is decided and not built yet: a delete must carry a version. The template of `T.delete` becomes `/objects/T/{id}{?version}`, with `version` required. See [sequeless-prototype issue 375](https://github.com/sequeless/sequeless-prototype/issues/375).
 
 ## Goal
 
@@ -23,11 +28,11 @@ The discovery surface lists every operation a client can call on an object type.
 
 The change uses plain Hydra Core terms, plus one Sequeless term, `api:name`. It adds keys and classes, and it changes no route, status or existing key.
 
-## What the prototype serves today
+## What the prototype served before this change
 
-- `GET /api/entrypoint` returns a document with `@type` `hydra:Resource` and a `hydra:apiDocumentation` link. It holds no links to resources (`ApiDocumentationMapper.entryPoint`).
-- `GET /api/doc` returns one `hydra:Class` per Schema type with `hydra:supportedProperty` entries. It holds no `hydra:supportedOperation` (`ApiDocumentationMapper.apiDocumentation`).
-- `docs/overview/contracts/rest-api.md` lists Hydra Operations and links from the entry point as not built. ADR 0001 says the same.
+- `GET /api/entrypoint` returned a document with `@type` `hydra:Resource` and a `hydra:apiDocumentation` link. It held no links to resources (`ApiDocumentationMapper.entryPoint`).
+- `GET /api/doc` returned one `hydra:Class` per Schema type with `hydra:supportedProperty` entries. It held no `hydra:supportedOperation` (`ApiDocumentationMapper.apiDocumentation`).
+- `docs/overview/contracts/rest-api.md` listed Hydra Operations and links from the entry point as not built. ADR 0001 said the same.
 
 ## Design
 
