@@ -10,7 +10,7 @@ Agents change a GitHub issue into small, checked pull requests (PRs). The owner 
 | Work | Actions of the owner |
 |---|---|
 | Two-way | Open the issue. |
-| One-way | Open the issue. Sign the spec with a passkey. |
+| One-way | Open the issue. Merge the PR. |
 
 At all times, the owner can comment on a proposal, pin an item in the queue, close a PR or stop all work.
 
@@ -23,7 +23,7 @@ The factory does the work between these actions. The spec is the most important 
 1. Work starts only from an issue that the owner opened, or from a bot proposal for that work. A bot proposal never approves itself.
 2. One-way work needs an approval that only the owner can give. The approval applies to one commit SHA.
 3. An agent of the factory never has a credential, and never approves, merges or releases.
-4. The bot turns on auto-merge, and GitHub merges only when all required checks pass. A CI job, not the bot, decides the door and checks the approval.
+4. The bot turns on auto-merge only for two-way work, and GitHub merges only when all required checks pass. The owner merges one-way work. Fixed rules in the factory, not an agent, decide the door. From S6, a CI job decides it.
 5. An agent cannot change the checks that judge its work.
 6. Evidence comes from the factory or from CI, never from the text of an agent.
 7. The owner can stop all work immediately.
@@ -40,7 +40,7 @@ flowchart TB
     subgraph build[What we build]
         rec[Receiver<br/>the only public part]
         fac[Factory<br/>controls each step]
-        page[Private page<br/>passkey and stop switch<br/>Tailscale only]
+        page[Private page<br/>queue and stop switch<br/>Tailscale only]
         run[Runner<br/>agents work here]
     end
     you([Owner])
@@ -62,19 +62,18 @@ flowchart TB
     split[Agent splits it into sub-issues<br/>and orders the global queue]
     pin([Owner can pin items<br/>on the private Project])
     spec[Slot open: spec item<br/>draft PR, spec commit]
-    sign([One-way: owner signs<br/>the spec SHA with a passkey])
     reorder[Agent orders the queue again<br/>size and door now known]
     code[Slot open: build item<br/>code commit, spec locked]
     gates[Gate check, factory checks, CI]
-    readyF[Bot marks ready<br/>and turns on auto-merge]
-    gate[CI door gate<br/>one-way: passkey signature]
+    readyF[Two-way: bot marks ready<br/>and turns on auto-merge]
+    readyO([One-way: bot marks ready<br/>owner merges by hand])
     merge[GitHub merges<br/>rebase merge, checks pass]
 
     issue --> split --> pin --> spec
-    spec -- two-way --> reorder
-    spec -- one-way --> sign --> reorder
+    spec --> reorder
     reorder --> code --> gates
-    gates --> readyF --> gate --> merge
+    gates -- two-way --> readyF --> merge
+    gates -- one-way --> readyO --> merge
     merge -- agent updates proposals --> split
 ```
 
@@ -157,7 +156,7 @@ checks:
   - a release file
   - a repository that is released.
 - A change is two-way only if each path that it changes is on the allowlist of the target repository. All other changes are one-way. Slice S3 adds the allowlist as a file in the factory repository.
-- The factory applies the rules to the spec, and again to the diff of the code commit. If the second result is one-way, the item stops and waits for the owner.
+- The factory applies the rules to the spec, and again to the diff of the code commit. If one of the two results is one-way, the factory does not turn on auto-merge. The PR waits for the owner.
 
 ## Now
 
@@ -225,7 +224,7 @@ The program is in a new public repository, `sequeless-factory`. It runs on one C
 - **Runner.** One runner container operates at a time, from its own image. It has no home directory mount and no `docker.sock`, and it is not on the tailnet. Its only network is `factory-runner-net`, an internal network. The only other member of this network is the egress proxy.
 - **Agent.** The agent is behind a port. The first adapter is opencode with Ollama. A later adapter can use Claude Code.
 - **Egress proxy.** It forwards only the HTTP paths of the model to the Ollama endpoint on the tailnet. It adds no key.
-- **Private page.** It uses `tailscale serve --https` on the full `ts.net` name. The owner sets this name one time, because a passkey works only with its name. The page accepts a request only when the Tailscale identity header is the login of the owner.
+- **Private page.** It uses `tailscale serve --https` on the full `ts.net` name. The owner sets this name one time, because a passkey (S6) works only with its name. The page accepts a request only when the Tailscale identity header is the login of the owner.
 - **Bot account.** The factory acts on GitHub as a machine user, not as a GitHub App. The bot opens the sub-issues and the PRs.
 
 The bot uses a fine-grained personal access token, which stays in the orchestrator. The token has an expiry date, and the owner renews it. It has only these permissions:
@@ -251,7 +250,7 @@ The items are behind a port. The first adapter uses these places:
 |---|---|---|
 | Public sub-issues | The text of each item and the comments of the owner | GitHub sends alerts, and the owner can comment from a phone. |
 | Private GitHub Project | The order of all sub-issues and PRs, the pins, and the item states | The order stays private. The owner sees the queue on GitHub, also from a phone. |
-| Private page | The stop switch and, from S4, the passkey signature | Only the owner has access, through Tailscale. |
+| Private page | The queue and the stop switch | Only the owner has access, through Tailscale. |
 
 - Each new issue starts a new order. After the factory creates sub-issues, it starts the new order itself, because it ignores events from the bot. A new order creates no issues, so it cannot start a loop.
 - Only the owner and the bot have access to the Project. Thus, each move that the bot did not make is a move by the owner, and it pins the item.
@@ -260,7 +259,7 @@ The items are behind a port. The first adapter uses these places:
 - The `Factory state` field shows the item state. If the Project and SQLite do not agree, SQLite is correct, and the factory writes the Project again.
 - If GitHub refuses a Project write, the order stays in SQLite, and the factory comments on each parent issue.
 - An item in a slot does not move.
-- The order gives no permission. The author ID, the door rules and the passkey do.
+- The order gives no permission. The author ID, the door rules and the approval of the owner do.
 
 **Item states**
 
@@ -269,8 +268,8 @@ Only the states with a slot use a slot.
 | State | From slice | Slot | Next state |
 |---|---|---|---|
 | `queued` | S1 | no | `spec` |
-| `spec` | S1 | yes | `awaiting_signature` (one-way, from S4), `queued_for_build`, `queued` (the run did not complete), `blocked` |
-| `awaiting_signature` | S4 | no | `queued_for_build` |
+| `spec` | S1 | yes | `awaiting_signature` (one-way, from S6), `queued_for_build`, `queued` (the run did not complete), `blocked` |
+| `awaiting_signature` | S6 | no | `queued_for_build` |
 | `queued_for_build` | S1 | no | `build` (from S3) |
 | `build` | S3 | yes | `gates`, `blocked` |
 | `gates` | S3 | no | `ready`, `blocked` |
@@ -393,7 +392,7 @@ The check is also useful for PRs that the owner makes by hand.
 
 Question: do the present checks reject a bad patch?
 
-### S3. A two-way spec item gets a code commit and merges
+### S3. A spec item gets a code commit and merges
 
 When a slot is open, the agent adds the code commit to the draft PR.
 
@@ -404,7 +403,8 @@ When a slot is open, the agent adds the code commit to the draft PR.
 - The tests must fail before the code commit and pass after it, in a clean container.
 - A different model reviews the change (see **Open questions**).
 - The `check_suite` event tells the factory that CI is complete, and a merge event tells it that the PR is merged.
-- After these checks, the bot marks the PR ready and turns on auto-merge.
+- After these checks, the bot marks the PR ready. It turns on auto-merge only if the door rules give two-way for the spec and for the code diff.
+- For one-way work, the owner examines the PR and merges it by hand. If the factory cannot decide the door, the work is one-way.
 - GitHub does a rebase merge. A squash is not permitted, because it removes the spec commit.
 - The factory records each automatic merge with its result. A revert is a bad result.
 
@@ -412,19 +412,20 @@ The first target is `sequeless-prototype`, because it is not released or deploye
 
 Question: can an agent complete a small spec when the owner gives only this format?
 
-### S4. One-way work with a passkey
+### S4. Local mode
 
-One-way items wait in the queue until this slice works.
+The owner runs the factory on one computer, without GCP, Tailscale or a webhook. The settings file selects the mode: `gcp` (the default) or `local`.
 
-- The approval is behind a port. The first adapter is a passkey on the private page.
-- The page shows the spec at one SHA, with each sentence beside its check. The owner signs that SHA before the code exists. The owner does not examine the code.
-- A commit from the GitHub web interface does not prove the approval, because GitHub signs it with its own key.
-- The bot adds the signature to the PR. The code commit and the auto-merge are the same as for two-way work.
-- The required CI job `door-gate`, in the pinned workflow of `sequeless-build`, applies the door rules to the diff.
-- For one-way work, `door-gate` verifies the signature with the public key of the owner, which is in a protected path. It also verifies that the spec files at the head of the PR are the same as at the signed SHA.
-- The gate is a CI job, not a commit status, because any account with write access can post a commit status. Branch protection can require that GitHub Actions is the source of a check.
+- One command starts the factory with Docker. It needs the bot token, but no webhook secret.
+- The factory reads GitHub only when the owner starts a fetch, with a button on the private page or with a command. The receiver and the hourly comparison do not run.
+- A fetch reads the open issues and comments in `sequeless-home`, and the PRs of the factory in the target repository. It uses the same rules and event keys as the webhook, so a second fetch repeats no work.
+- For each PR, the fetch reads the CI result, the merge state and the spec files. Thus, an item can continue after a restart.
+- `ollamaBase` can name any inference engine that has the Ollama API (`/api/`), on this computer or on the local network. The egress proxy permits no other API, for example `/v1/`, and adds no key.
+- The runner keeps all its limits from S1. The egress proxy is still its only connection.
+- The private page has no Tailscale identity header in this mode. Thus, it listens only on the loopback address. It refuses a request with a different host name or from a different site.
+- Each mode has its own SQLite file. Only one instance can use the GitHub Project at a time, so the owner stops the GCP instance first.
 
-Question: is approval from a phone safe and fast?
+Question: can the owner run one issue from start to merge on one computer?
 
 ### S5. Formal checks
 
@@ -434,6 +435,28 @@ Add the kinds `jml` and `tla`. Try them on one critical decision class.
 - Each formal check has a broken example that must fail.
 
 Question: does the owner understand a contract quickly enough to approve it?
+
+### S6. Approval of the spec for one-way work (optional)
+
+Until this slice works, the owner merges one-way work by hand. The slice is necessary before the factory changes a repository that is released or deployed. It moves the decision about the door from the factory to CI.
+
+- The approval is behind a port. The first adapter is an approving review from the owner on GitHub. A passkey is the second adapter, and the owner adds it only if necessary.
+- The factory opens the draft PR with only the spec commit, and the item goes to `awaiting_signature`. The owner approves that commit before the code exists. The owner does not examine the code.
+- A review event in `gcp` mode, or a fetch in `local` mode, gives the approval to the factory. The code commit and the auto-merge are then the same as for two-way work.
+- The required CI job `door-gate`, in the pinned workflow of `sequeless-build`, applies the door rules to the diff.
+- For one-way work, `door-gate` verifies the account ID of the owner and the approved SHA. It also verifies that the spec files at the head of the PR are the same as at that SHA.
+- If the code makes a two-way item one-way, the item stops. The owner then approves the head commit of the PR, and `door-gate` runs again.
+- The factory only adds commits to the PR branch. A force push can remove the approved SHA.
+- Branch protection must not dismiss an approval after a new commit. The S2 gate check examines this setting.
+- The gate is a CI job, not a commit status, because any account with write access can post a commit status. Branch protection can require that GitHub Actions is the source of a check.
+
+The passkey adapter has these rules:
+
+- An agent that has a GitHub credential of the owner can approve on GitHub as the owner. A passkey prevents this, because the owner must be present.
+- The private page shows the spec at one SHA, with each sentence beside its check. The owner signs that SHA, and the bot adds the signature to the PR.
+- `door-gate` verifies the signature with the public key of the owner, which is in a protected path. A GitHub approval alone is then not sufficient for one-way work.
+
+Question: is an approval of only the spec sufficient for one-way work?
 
 ## Open questions
 
