@@ -3,8 +3,8 @@
 - Status: draft, for review
 - New repository: `sequeless/sequeless-mcp`, published as `@sequeless/mcp`.
 - Builds on: the proposal [sequeless-mcp](sequeless-mcp.md) and the proposed [repository setup](sequeless-mcp-repository-setup.md). Both are proposed, not accepted. This page does not replace them. It records what a plain JavaScript prototype taught, as decisions on top of them. Where it differs from the proposal, this page wins and the table in "Changes to the proposal" says so.
-- Depends on: the production Hydra operations, recorded in ADR 0004 (`docs/adr/0004-hydra-operations-production-decisions.md`) in sequeless-prototype [pull request 368](https://github.com/sequeless/sequeless-prototype/pull/368), merged to `main` on 2026-12-29 (UTC). The ADR is on `main`, and its own status is still "proposed". This page does not restate them. The prerequisite for the prototype is [Hydra Operations in sequeless-prototype](prototype-hydra-operations.md).
-- Prototype: `sequeless-mcp/` on `main` of `sequeless-prototype`. It came in through pull request 368, which contains the commits of pull request 349, rebased, and later fixes. Pull request 349 is still an open draft. Plain JavaScript, three tools, no `init`. It is read, not reused: the production package is a rewrite.
+- Depends on: the production Hydra operations, recorded in ADR 0004 (`docs/adr/0004-hydra-operations-production-decisions.md`) in sequeless-prototype [pull request 368](https://github.com/sequeless/sequeless-prototype/pull/368), merged to `main` on 2026-12-29 (UTC). The ADR is on `main`, and its own status is still "proposed". [ADR 0005](https://github.com/sequeless/sequeless-prototype/blob/main/docs/adr/0005-delete-requires-version.md), also "proposed", revises it for delete: a delete requires a version. It came in through [pull request 376](https://github.com/sequeless/sequeless-prototype/pull/376), merged on 2026-12-30. This page does not restate them. The prerequisite for the prototype is [Hydra Operations in sequeless-prototype](prototype-hydra-operations.md).
+- Prototype: `sequeless-mcp/` on `main` of `sequeless-prototype`. It came in through pull request 368, which contains the commits of pull request 349, rebased, and later fixes. Pull request 349 is closed, superseded by 368. Plain JavaScript, three tools, no `init`. It is read, not reused: the production package is a rewrite.
 
 ## Goal
 
@@ -15,7 +15,7 @@ Ship `@sequeless/mcp` with the three tools of the proposal: `discover_operations
 ### 1. SDK and zod
 
 - **Pin.** `@modelcontextprotocol/server` at exactly `2.4.0`, with no range. Renovate may open a pull request for a newer version. It never merges one by itself, because the 2.x line is young and its API moved between minors. The organization preset automerges patch and minor updates, so this repository's `renovate.json` needs an override that sets automerge to false for this package. The [repository setup](sequeless-mcp-repository-setup.md) lists it.
-- **Low-level server.** The adapter builds a `Server` and registers `tools/list` and `tools/call` with `setRequestHandler`. `serveStdio(factory, { transport })` starts it over stdio, with the transport of decision 7. The higher-level tool registration helpers are not used.
+- **Low-level server.** The adapter builds a `Server` and registers `tools/list` and `tools/call` with `setRequestHandler`. `serveStdio(factory)` starts it over stdio, with the SDK's own transport (decision 7). The higher-level tool registration helpers are not used.
 - **Raw JSON Schema.** A tool's `inputSchema` is a plain JSON Schema object written in the adapter. This is what the proposal needs anyway: `describe_operation` derives schemas at run time, so no schema can be declared in code.
 - **Rule about zod.** `zod` (^4.2.0) is a dependency of the SDK, not of this package.
   - `package.json` does not list `zod`.
@@ -77,16 +77,22 @@ Ship `@sequeless/mcp` with the three tools of the proposal: `discover_operations
 - **Tool output may contain small leaks.** The proposal's test that no output holds a URL, method or Hydra term is relaxed to: no tool *input schema* and no tool *description* holds one. Outputs are shaped as the proposal says (the `@` keys, and `type`, `status` and `instance` of a problem, are removed) but are not scanned. Data values may hold anything the user stored, including text that looks like a URL.
 - **Test.** The in-memory client lists the tools and walks each `inputSchema`, and walks the `input` of `describe_operation` for every operation of the fixture, and fails on a denied key at the scoped levels. A second test builds an operation with a variable called `url` and asserts it is absent from the catalogue.
 
-### 7. Stdio: finish pending requests before exit
+### 7. Stdio: the SDK default at shutdown
 
-- **The prototype's bug.** When stdin closes, the SDK closes its transport, even while a `call_operation` is waiting on the API. The API call still finishes, but its answer is dropped, and the process exits with code 0. The host gets no answer to a request it sent before closing. It follows that a write could take effect without the host knowing.
-- **Decision.** On stdin close the server stops accepting requests and waits for every request already accepted, then closes and exits with code 0.
-- **How.** The adapter keeps the id of every request it has read and not yet answered. The id goes in when the transport reads the request, and comes out when the answer is written to stdout or the host cancels the request. Shutdown waits until no id is left. Waiting for the handlers alone is not enough, for two reasons. The SDK's stdio transport closes itself when its input ends, and the SDK then drops the results of the requests in flight. The SDK also queues requests before a handler runs, so a queued request would be missed.
-- **Route.** The SDK must not read `process.stdin` directly, which is its default. The adapter copies stdin into a pass-through stream and calls `serveStdio(factory, { transport })`. The transport wraps a `StdioServerTransport` that reads that stream, and it keeps the ids. On shutdown the adapter stops the copy, lets the transport read what is left in the stream, waits for the ids, and only then ends the stream. A trial of this route on the prototype with SDK 2.4.0 answered every request it had accepted.
-- **Exit.** Before the bound, the process never calls `process.exit` while a request is open. It lets the event loop drain and exits with code 0. At the bound it calls `process.exit(1)`.
-- **Bound.** One tool call makes at most five HTTP requests in turn: two to build the catalogue, two to build it again after a miss, and the call itself. The wait is therefore bounded by five times `SEQUELESS_MCP_TIMEOUT` plus five seconds. Each HTTP request has its own timeout, so the bound is reached only when a handler never settles. The process then exits with code 1 and a line on standard error. No new setting is needed.
-- **Signals.** `SIGTERM` and `SIGINT` follow the same path. Stdin is still open then, so stopping the copy is what keeps new requests out. A request that arrives later is not run.
-- **Test.** Start the built `bin` as a child process against a stub API whose answer is delayed by 300 ms. Send a `tools/call`, close stdin at once, and assert that the response arrives on stdout and that the exit code is 0. A second case delays the stub beyond the HTTP timeout and asserts a timeout error on stdout and exit code 0. A third case sends `SIGTERM` during a call and then another request, and asserts that the first is answered and the second never reaches the stub. A fourth uses a factory that resolves late and closes stdin at once, and asserts that every request is answered. A unit test of `drain.ts` gives it a request that is never answered and a short bound, and asserts that it reports the failure that leads to exit code 1.
+- **Decision.** The package adds no shutdown code. It uses the SDK's stdio transport as it is, and it installs no signal handler.
+- **What happens.** When stdin closes, the SDK closes its transport, even while a `call_operation` is waiting on the API. The answer to a request in flight is lost, and the process exits with code 0. The API can still finish the call, so a write can take effect without the host knowing. A signal or a crash loses the answer in the same way.
+- **Why this is accepted.**
+  - Edit, fire and delete need a version. When one of them took effect, a repeat with the same input carries an old version, so the API answers 409 and changes nothing.
+  - A host that closes stdin is usually stopping, and probably does not read a late answer.
+  - Waiting for open requests does not cover a crash, a forced stop or a network failure.
+- **Known limit.** An add has no version. A repeated add can make a second object.
+- **What the model is told.** The description of `call_operation` gains two sentences: "If a call times out or ends without an answer, the change may still have been saved. Look for the object before you add it again."
+- **Rejected: answer every open request before exit.** An earlier draft of this page tracked the id of each open request behind a wrapped transport, and waited for the answers. It depends on how the SDK queues requests and closes its transport, so each SDK update could break it. Its wait could reach 155 seconds at the default timeout, and a host can stop the process before that.
+- **Revisit** when one of these is seen:
+  - Duplicate objects in real use. The answer is then an add in the API that is safe to repeat, because it also covers a crash.
+  - A host that waits for a late answer and reads it. The answer is then a short, fixed wait for open requests.
+- **Check with a real host.** How a host behaves is not tested. Before the release, start a slow add in Claude Code, close the session before it ends, and record in the ADR whether the host waited for the answer. The result does not block the release.
+- **Test.** Start the built `bin` as a child process, list the tools, close stdin with no request open, and assert exit code 0 and that stdout held protocol messages only. A second test asserts that the description of `call_operation` holds the two sentences.
 
 ### 8. The cursor
 
@@ -118,8 +124,20 @@ Ship `@sequeless/mcp` with the three tools of the proposal: `discover_operations
 
 - **Decision.** Every tool result, success or failure, carries `structuredContent` and exactly one `content` item of type `text`. The text is `JSON.stringify` of the same object that is `structuredContent`, with no indentation. Hosts that read only text and hosts that read only structured data see the same thing.
 - **No `outputSchema`.** The tools declare none. The shapes vary by operation, and a declared schema would make the SDK reject our own results. Revisit in open question 5.
-- **Size limit.** The proposal cuts a body "over the limit". A cut string would make the text invalid JSON and different from `structuredContent`. So the cut is made on the data, before serialising: the longest array in `result` loses items from its end until the serialised output fits `SEQUELESS_MCP_MAX_RESULT_BYTES`, and the output gains `"truncated": true`. If `result` holds no array, or the arrays are exhausted and the output still does not fit, the call is an error: title "The result is too large", with the size as an extension. See open question 4.
-- **Test.** For every tool and every outcome: `JSON.parse(content[0].text)` deep-equals `structuredContent`, and `content.length === 1`. A property test over random JSON checks the truncation never produces text longer than the limit.
+- **Size limit.** `SEQUELESS_MCP_MAX_RESULT_BYTES` limits the serialised output of `call_operation`, after the `@` keys are removed. The package reads the whole response body, so it knows the size and can read the object. It never cuts data, and it never returns a partial result that looks complete.
+  - **A read over the limit** is an error, with `isError: true`: title "The result is too large", a `detail` that says how to ask for less, and the extensions `sizeBytes` and `limitBytes`. The detail is "Ask for less: a smaller page, fewer facets, no expanded relationships or a narrower filter."
+  - **A successful add, edit or fire over the limit** is a success, because the change is saved. The output is `ok: true` with no `result`, a `message`, and the `id` and `version` of the object when the response holds them. An error here would make the model repeat the write.
+    ```json
+    { "ok": true, "message": "The change was saved. The result is too large to show. Do not repeat the call.", "id": "<id>", "version": 5 }
+    ```
+  - **A failed call stays an error**, for a read and for a write. When its error is over the limit, `error` keeps the `title` and gains `sizeBytes` and `limitBytes`. The `detail` and the other extensions are left out.
+  - These outputs follow the first rule of this decision: the text is the same JSON as `structuredContent`.
+- **Why nothing is cut.** An edit replaces all properties. A model that reads a shortened list and sends it back deletes the missing values. The version is current, so the version check passes, and the store does not keep the old values. [Issue 24](https://github.com/sequeless/sequeless-home/issues/24) holds the finding and the operations that can cause it. For a write, this decision replaces its proposal to return an error.
+- **Test.** For every tool and every outcome: `JSON.parse(content[0].text)` deep-equals `structuredContent`, and `content.length === 1`. For the limit, with a stub API:
+  - A browse and a read over the limit each give the error, with both sizes and no `result`.
+  - An add, an edit and a fire over the limit each give `ok: true`, the message, the `id` and the `version`, and no `result`.
+  - A failed write whose problem document is over the limit gives `ok: false` and its title.
+  - A result of exactly the limit is returned whole.
 
 ### 11. Packaging: TypeScript stays
 
@@ -154,8 +172,11 @@ Two rules of the proposal are easy to lose in a rewrite. Each needs a test.
 | MCP adapter | "The three tools on the MCP TypeScript SDK" | The low-level `Server`, raw JSON Schema, no zod (1) |
 | Tests of the MCP adapter | No output holds a URL, a method or a Hydra term | Input schemas and descriptions only (6) |
 | Error output | `title`, `detail` and extensions | The same, with extensions pinned as a rule and tested (9) |
-| Result text | "The same JSON as text content" | Pinned: one text item, the same serialisation, cut on the data (10) |
-| Shutdown | not stated | Drain, then exit (7) |
+| Result text | "The same JSON as text content" | Pinned: one text item, the same serialisation (10) |
+| Result over the size limit | The body is cut and the output gains `"truncated": true` | Replaced. Nothing is cut: a read is an error, and a saved write is a success without the object (10) |
+| Shutdown | not stated | The SDK default. An answer in flight is lost (7) |
+| Description of `call_operation` | Two sentences | Two more, on a call that times out or ends without an answer (7) |
+| First release | `0.1.0` holds the two read-only tools | `0.1.0` holds all three tools, writes included, and `init` |
 | Paging | `nextCursor`, 50 per page | The cursor is a decimal offset, with edge rules (8) |
 
 ## Layout additions
@@ -168,39 +189,42 @@ These add to the layout of the proposal and keep its dependency rules.
 | `src/core/internal/template.ts` | Parse, resolve and expand the three forms (3). |
 | `src/core/internal/cursor.ts` | Parse and print the cursor (8). |
 | `src/core/internal/problem.ts` | Shape a problem document into an error (9). |
-| `src/adapters/mcp/drain.ts` | The transport wrapper, the open request ids and the shutdown wait (7). |
-| `src/adapters/mcp/result.ts` | `structuredContent` and text, and the cut (10). |
+| `src/adapters/mcp/result.ts` | `structuredContent` and text, and the size limit (10). |
 
 ## Delivery order
 
-The order of the proposal holds. Two steps change.
+This replaces the order of the proposal. The first release holds the full package: all three tools, writes included, and `init`.
 
-1. Done: the production Hydra operations are merged in `sequeless-prototype` (pull request 368). This is the same prerequisite, now recorded in ADR 0004.
-2. Create `sequeless-mcp` by the repository setup, with `@modelcontextprotocol/server` pinned to 2.4.0 and no `zod`.
-3. `src/core`, with the helpers and the template code first, and their table tests.
-4. `src/adapters/http`.
-5. `src/adapters/mcp` with `discover_operations` and `describe_operation`, the drain, and the stdio test of decision 7. Release `0.1.0`.
-6. `call_operation`, with the error and result rules.
+1. Done: the production Hydra operations are merged in `sequeless-prototype` (pull request 368), and a delete requires a version (pull request 376).
+2. Set up `sequeless/sequeless-mcp` by the repository setup, with `@modelcontextprotocol/server` pinned to 2.4.0 and no `zod`. The repository exists, with a licence and a README only. This step ends with a green build.
+3. Record the decisions of this page as ADRs in `docs/adr/` of that repository.
+4. `src/core`, with the helpers and the template code first, and their table tests.
+5. `src/adapters/http`.
+6. `src/adapters/mcp` with `discover_operations`, `describe_operation` and `call_operation`, the error and result rules of decisions 9 and 10, and the tests of decision 7.
 7. `init`.
-8. Add `sequeless-mcp` to `AGENTS.md` in this repository.
+8. Run the package against the production prototype, as "Done when" says, and do the host check of decision 7.
+9. Release `0.1.0`: a person merges the release pull request. The merge publishes to npm and cannot be undone, so the release pull request stays open until steps 2 to 8 are done.
+10. Add `sequeless-mcp` to `AGENTS.md` in this repository.
 
 ## Done when
 
 - Every test named in decisions 1 to 10 exists and is green on `make verify`.
 - The package installs and answers `tools/list` through `npx`, on the lowest and highest Node.js version that `engines` allows.
 - `zod` is absent from `package.json`, and a repository search finds no import of it.
-- A first run against the production prototype lists, describes and calls one read-only and one writing operation.
+- A first run against the production prototype lists, describes and calls one read-only and one writing operation, before the release.
+- The result of the host check of decision 7 is recorded.
+- `0.1.0` is on npm with all three tools and `init`.
 
 ## Open questions
 
 1. Settled: `jsonld` stays on the 8 line, as decision 2 says. A major bump changes the one parser the whole package depends on, so there is no schedule for it. Revisit when a security advisory names the 8 line, or when the package needs a feature that only 9 has. The move is then its own issue and pull request, and the two tests of decision 2 must pass unchanged.
 2. Settled: `discover_operations` does not return the input shape when its result holds one operation. Tools stay single-purpose, and the shape of a result does not change with the count. `init` stays non-interactive and flag-driven, with `--entrypoint`, `--name`, `--file` and `--force`. It never asks which file to use, even in an interactive shell, so it behaves the same in a terminal and in a script.
 3. Settled: the check of decision 6 covers the envelope the package writes: tool inputs, the output envelope of `describe_operation`, and the top-level keys of a built input. `describe_operation` does not warn about property names. Names under `properties` are data, so an Ontology may have a property called `status`.
-4. Settled: a result that is too large and has no array to cut, or whose arrays are all cut to empty and still too large, is an error, with the title "The result is too large" and the size as an extension. The package does not cut strings, since a cut string is invalid JSON and differs from `structuredContent`. It does not return a count for the model to filter either. The text still equals `structuredContent`. Revisit when a real operation returns a large body with no array in it.
+4. Settled: a result over the limit is never cut, as decision 10 says. A read is an error that says how to ask for less. A saved write is a success without the object, so the model does not repeat it. Still open in [issue 24](https://github.com/sequeless/sequeless-home/issues/24): whether 262,144 bytes is the right limit, and whether the API should limit facet buckets, repeated related objects or the size of one object. None of these blocks the release.
 5. Settled: tools declare no `outputSchema`. Result shapes vary by operation, so a declared schema would either reject the package's own results or teach hosts nothing. Revisit when the result shapes are stable. Adding the schema later is additive, so nothing here blocks it.
-6. Settled: the shutdown bound of decision 7 stays derived: five times `SEQUELESS_MCP_TIMEOUT` plus five seconds. No grace setting is added. Each HTTP request already has its own timeout, so the bound is reached only when a handler never settles. Revisit if a real run reaches the bound, since that means a handler failed to settle, which is a defect to fix before any setting is considered.
+6. Settled: the package keeps the SDK default at shutdown, as decision 7 says. There is no wait and no new setting. Revisit on duplicate objects in real use, or on a host that reads a late answer.
 7. Settled: this package stops a template with an unsupported form, by skipping the operation. ADR 0004 does not forbid such forms, and the templates it describes need only the three supported ones.
 8. Settled: `engines` stays at `>=22`. `@modelcontextprotocol/server` 2.4.0 states `node >=20`, which is below it.
-9. Settled: a delete must carry a version. Its template becomes `/objects/T/{id}{?version}`, with `version` required, and `If-Match` still works in its place. No version gives 428, as for edit. An old version gives 409 and deletes nothing. The model then reads the object again and decides whether to delete it. It does not retry by itself with the new version. This package needs no change, because it already supports the template form. The API does not do this yet: see [sequeless-prototype issue 375](https://github.com/sequeless/sequeless-prototype/issues/375). Until then a delete runs without a version check.
-10. Settled: the SDK pin stays at 2.4.0, the version that the prototype and the trial of decision 7 used. At setup, read the changelogs up to the latest version (2.6.0 on 2026-12-29). Move the pin only for a security fix or a protocol feature that a host needs.
+9. Settled: a delete must carry a version. Its template becomes `/objects/T/{id}{?version}`, with `version` required, and `If-Match` still works in its place. No version gives 428, as for edit. An old version gives 409 and deletes nothing. The model then reads the object again and decides whether to delete it. It does not retry by itself with the new version. This package needs no change, because it already supports the template form. The API does this since [pull request 376](https://github.com/sequeless/sequeless-prototype/pull/376), and ADR 0005 records it.
+10. Settled: the SDK pin stays at 2.4.0, the version that the prototype used. At setup, read the changelogs up to the latest version (2.6.0 on 2026-12-29). Move the pin only for a security fix or a protocol feature that a host needs.
 11. Settled: the API does not return the current version on a stale object write. The model reads the object again, so it sees what changed. The field can be added later without a change here, because this package keeps extensions.
